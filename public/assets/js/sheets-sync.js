@@ -26,12 +26,18 @@ import {
 } from './modules/sheets-sync-client.js?v=6';
 
 // Auth guard (Superadmin only)
-const authData = JSON.parse(sessionStorage.getItem('orca_auth') || 'null');
-if (!authData || authData.role !== 'superadmin') {
+let authData = null;
+try {
+    authData = JSON.parse(sessionStorage.getItem('orca_auth') || 'null');
+} catch {
+    authData = null;
+}
+const isAuthorizedSuperadmin = Boolean(authData && authData.role === 'superadmin');
+if (!isAuthorizedSuperadmin) {
     window.location.href = 'login.html';
 }
 const displayUserEl = document.getElementById('display-user');
-if (displayUserEl && authData) displayUserEl.textContent = authData.username;
+if (displayUserEl && isAuthorizedSuperadmin) displayUserEl.textContent = authData.username;
 
 document.getElementById('btn-logout')?.addEventListener('click', () => {
     sessionStorage.removeItem('orca_auth');
@@ -61,7 +67,6 @@ const dateRangeInput = document.getElementById('fetch-date-range');
 const btnFetchData = document.getElementById('btn-fetch-data');
 const btnResetFilters = document.getElementById('btn-reset-filters');
 const btnSyncAll = document.getElementById('btn-sync-all');
-const readySyncCountEl = document.getElementById('ready-sync-count');
 
 const statTotalOrca = document.getElementById('stat-total-orca');
 const statTotalMcr = document.getElementById('stat-total-mcr');
@@ -462,7 +467,8 @@ function updateSummaryStats() {
     if (statTotalMcr) statTotalMcr.textContent = filteredMcrRows.length;
     if (statMatched7Key) statMatched7Key.textContent = matchedAiCount;
     if (statTargetSend) statTargetSend.textContent = totalTarget;
-    if (readySyncCountEl) readySyncCountEl.textContent = totalTarget;
+    const countEl = document.getElementById('ready-sync-count');
+    if (countEl) countEl.textContent = totalTarget;
     if (tabAiCountEl) tabAiCountEl.textContent = filteredAiRows.length;
     if (tabMcrCountEl) tabMcrCountEl.textContent = filteredMcrRows.length;
     if (btnSyncAll) btnSyncAll.disabled = isBusy || totalTarget === 0;
@@ -678,9 +684,18 @@ function formatLocalYmd(dateObj) {
     return `${y}-${m}-${d}`;
 }
 
+function shiftYmdDays(ymd, deltaDays) {
+    if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return ymd;
+    const dt = new Date(`${ymd}T00:00:00Z`);
+    dt.setUTCDate(dt.getUTCDate() + deltaDays);
+    return dt.toISOString().slice(0, 10);
+}
+
 async function fetchAllDatasets(start = null, end = null) {
+    // Widen Firestore UTC query by 1 day on start so UTC+7 (00:00-06:59 WIB) sessions are not skipped
+    const queryStart = start ? shiftYmdDays(start, -1) : null;
     const [orcaLogs, mcrData] = await Promise.all([
-        getAllSessionLogs(start, end, 5000),
+        getAllSessionLogs(queryStart, end, 5000),
         fetchMcrLogsDataset(),
     ]);
     rawOrcaLogs = orcaLogs;
@@ -820,4 +835,6 @@ async function init() {
     }
 }
 
-init();
+if (isAuthorizedSuperadmin) {
+    init();
+}

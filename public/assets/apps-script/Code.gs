@@ -19,6 +19,7 @@
 var SCRIPT_VERSION = 'orca-mcr-v1';
 var SHEET_AI_MONITORING = 'AI_MONITORING_SYNC';
 var SHEET_MCR_LOGS = 'MCR_LOGS_SYNC';
+var MAX_BATCH_ITEMS = 500;
 
 var AI_HEADERS = [
   'Date',
@@ -228,17 +229,26 @@ function getOrInitSheet(ss, sheetName, headers, headerBg) {
   return sheet;
 }
 
+function sanitizeCellText(value) {
+  var str = String(value == null || value === '' ? '-' : value);
+  if (str === '-') return str;
+  if (/^[=+@\t\r]/.test(str) || /^-[A-Za-z(=+@]/.test(str)) {
+    return "'" + str;
+  }
+  return str;
+}
+
 function mapAiItemToRow(item, nowIso) {
   return [
-    String(item.date || '-'),
-    String(item.scheduleTime || '-'),
-    String(item.location || '-'),
-    String(item.organization || '-'),
-    String(item.studio || '-'),
-    String(item.brand || '-'),
-    String(item.platform || '-'),
-    String(item.host || '-'),
-    String(item.syncMatchType || 'orca_only'),
+    sanitizeCellText(item.date),
+    sanitizeCellText(item.scheduleTime),
+    sanitizeCellText(item.location),
+    sanitizeCellText(item.organization),
+    sanitizeCellText(item.studio),
+    sanitizeCellText(item.brand),
+    sanitizeCellText(item.platform),
+    sanitizeCellText(item.host),
+    sanitizeCellText(item.syncMatchType || 'orca_only'),
     Number(item.totalDurationSec || 0),
     Number(item.faceDetectedSec || 0),
     Number(item.faceDetectedPct || 0),
@@ -259,36 +269,43 @@ function mapAiItemToRow(item, nowIso) {
     Number(item.mcrMicSilenceSeconds || 0),
     Number(item.mcrBackupCount || 0),
     Number(item.mcrBackupSeconds || 0),
-    String(item.mcrLiveIds || '-'),
-    String(item.mcrActivitiesSummary || '-'),
+    sanitizeCellText(item.mcrLiveIds),
+    sanitizeCellText(item.mcrActivitiesSummary),
     nowIso,
-    String(item.id || ''),
+    sanitizeCellText(item.id || ''),
   ];
 }
 
 function mapMcrItemToRow(item, nowIso) {
   return [
-    String(item.date || '-'),
-    String(item.eventTime || '-'),
-    String(item.scheduleTime || '-'),
-    String(item.location || '-'),
-    String(item.organization || '-'),
-    String(item.studio || '-'),
-    String(item.brand || '-'),
-    String(item.platform || '-'),
-    String(item.host || '-'),
-    String(item.liveId || '-'),
-    String(item.activityType || '-'),
+    sanitizeCellText(item.date),
+    sanitizeCellText(item.eventTime),
+    sanitizeCellText(item.scheduleTime),
+    sanitizeCellText(item.location),
+    sanitizeCellText(item.organization),
+    sanitizeCellText(item.studio),
+    sanitizeCellText(item.brand),
+    sanitizeCellText(item.platform),
+    sanitizeCellText(item.host),
+    sanitizeCellText(item.liveId),
+    sanitizeCellText(item.activityType),
     Number(item.durationSec || 0),
-    String(item.matchedOrcaId || '-'),
-    String(item.syncMatchType || 'unmatched'),
-    String(item.msg || '-'),
+    sanitizeCellText(item.matchedOrcaId),
+    sanitizeCellText(item.syncMatchType || 'unmatched'),
+    sanitizeCellText(item.msg),
     nowIso,
-    String(item.id || ''),
+    sanitizeCellText(item.id || ''),
   ];
 }
 
 function upsertRowsById(ss, sheetName, headers, items, rowMapper, headerBg) {
+  if (!Array.isArray(items)) {
+    throw new Error('Payload items harus berupa array.');
+  }
+  if (items.length > MAX_BATCH_ITEMS) {
+    throw new Error('Ukuran batch melebihi batas maksimum (' + MAX_BATCH_ITEMS + ').');
+  }
+
   var sheet = getOrInitSheet(ss, sheetName, headers, headerBg);
   var idColIdx = headers.length - 1;
   var nowIso = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss');
@@ -306,6 +323,7 @@ function upsertRowsById(ss, sheetName, headers, items, rowMapper, headerBg) {
   }
 
   var toAppend = [];
+  var pendingAppendIdxById = Object.create(null);
   var updated = 0;
   var inserted = 0;
   var results = [];
@@ -314,6 +332,7 @@ function upsertRowsById(ss, sheetName, headers, items, rowMapper, headerBg) {
     var item = items[j];
     if (!item || !item.id) continue;
     var itemId = String(item.id).trim();
+    if (!itemId) continue;
     var rowValues = rowMapper(item, nowIso);
     var targetRow = existingRowById[itemId];
 
@@ -321,7 +340,10 @@ function upsertRowsById(ss, sheetName, headers, items, rowMapper, headerBg) {
       sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowValues]);
       updated++;
       results.push({ id: itemId, success: true, status: 'updated', row: targetRow });
+    } else if (Object.prototype.hasOwnProperty.call(pendingAppendIdxById, itemId)) {
+      toAppend[pendingAppendIdxById[itemId]].rowValues = rowValues;
     } else {
+      pendingAppendIdxById[itemId] = toAppend.length;
       toAppend.push({ id: itemId, rowValues: rowValues });
     }
   }

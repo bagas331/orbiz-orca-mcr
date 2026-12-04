@@ -159,8 +159,9 @@ function parseTimeRangeFromLiveId(liveId) {
     const match = String(liveId ?? '').match(/^\d+_(\d{2})(\d{2})_/);
     if (!match) return '';
     const sh = parseInt(match[1], 10);
-    const eh = parseInt(match[2], 10);
+    let eh = parseInt(match[2], 10);
     if (sh > 23 || eh > 24) return '';
+    if (eh === 0 && sh > 0) eh = 24;
     return `${String(sh).padStart(2, '0')}:00 - ${String(eh).padStart(2, '0')}:00`;
 }
 

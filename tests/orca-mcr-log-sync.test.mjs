@@ -280,4 +280,22 @@ test('standalone Code.gs handles ping, sync_unified_sessions, sync_mcr_logs idem
     assert.equal(mcrRes.success, true);
     assert.equal(mcrRes.inserted, 5);
     assert.equal(sheets.get('MCR_LOGS_SYNC')._data.length, 6); // 1 header + 5 rows
+
+    // Security: formula injection sanitization + same-batch deduplication
+    const secRes = JSON.parse(ctx.doPost({
+        postData: {
+            contents: JSON.stringify({
+                action: 'sync_mcr_logs',
+                items: [
+                    { id: 'inj_1', brand: '=HYPERLINK("http://evil")', host: '+1+1', msg: '@SUM(A1)', durationSec: 0 },
+                    { id: 'inj_1', brand: '=HYPERLINK("http://evil")', host: '+1+1', msg: '@SUM(A1)', durationSec: 0 },
+                ],
+            }),
+        },
+    }));
+    assert.equal(secRes.inserted, 1);
+    const lastMcrRow = sheets.get('MCR_LOGS_SYNC')._data.at(-1);
+    assert.equal(lastMcrRow[6], "'=HYPERLINK(\"http://evil\")");
+    assert.equal(lastMcrRow[8], "'+1+1");
+    assert.equal(lastMcrRow[14], "'@SUM(A1)");
 });
