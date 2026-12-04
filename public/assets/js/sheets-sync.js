@@ -1,14 +1,17 @@
 /**
  * ================================================
- *  ORCA Host Monitoring — Sheet Tracker Sync Page
- *  Superadmin dedicated page to preview and sync
- *  Total Duration (s), Speaking (s), Facing Camera (s)
- *  to Google Sheets via the shared Apps Script (orca-v1).
+ *  ORCA + MCR — Unified Spreadsheet Sync Controller
+ *  Loads ALL AI Monitoring ORCA sessions and ALL MCR
+ *  operational logs, synchronizes them by 7 keys:
+ *    (Brand, Location, Studio, Host, Tanggal, Jam, Platform)
+ *  and pushes directly to Google Spreadsheet via Apps Script.
  * ================================================
  */
 
 import { getAllSessionLogs } from './modules/firebase-db.js';
 import { populateBranchSelect } from './modules/config.js';
+import { fetchMcrLogsDataset } from './modules/orca-mcr-sync.js';
+import { syncOrcaAndMcrData } from './modules/orca-mcr-log-sync.js';
 import {
     getSheetsSyncConfig,
     saveSheetsSyncConfig,
@@ -18,11 +21,9 @@ import {
     getActiveTargetKey,
     isValidSheetsWebhook,
     pingSheetsWebhook,
-    previewOrcaLogs,
-    syncOrcaLogs,
-    mapFirestoreLogToOrcaItem,
-    normalizeLogDate,
-} from './modules/sheets-sync-client.js?v=5';
+    syncUnifiedSessionsToSheets,
+    syncMcrLogsToSheets,
+} from './modules/sheets-sync-client.js?v=6';
 
 // Auth guard (Superadmin only)
 const authData = JSON.parse(sessionStorage.getItem('orca_auth') || 'null');
@@ -41,6 +42,7 @@ document.getElementById('btn-logout')?.addEventListener('click', () => {
 const webhookUrlInput = document.getElementById('webhook-url');
 const btnSaveConfig = document.getElementById('btn-save-config');
 const btnTestWebhook = document.getElementById('btn-test-webhook');
+const btnCopyAppsScript = document.getElementById('btn-copy-apps-script');
 const btnClearLocalStatus = document.getElementById('btn-clear-local-status');
 const toggleFlexibleTime = document.getElementById('toggle-flexible-time');
 const toggleAutoSync = document.getElementById('toggle-auto-sync');
@@ -52,40 +54,55 @@ const fPlatform = document.getElementById('filter-platform');
 const fBrand = document.getElementById('filter-brand');
 const fHost = document.getElementById('filter-host');
 const fStudio = document.getElementById('filter-studio');
-const fSyncStatus = document.getElementById('filter-sync-status');
+const fMatchStatus = document.getElementById('filter-match-status');
 const fMonth = document.getElementById('filter-month');
 
 const dateRangeInput = document.getElementById('fetch-date-range');
 const btnFetchData = document.getElementById('btn-fetch-data');
 const btnResetFilters = document.getElementById('btn-reset-filters');
-const btnPreviewSync = document.getElementById('btn-preview-sync');
-const btnCommitSync = document.getElementById('btn-commit-sync');
+const btnSyncAll = document.getElementById('btn-sync-all');
 const readySyncCountEl = document.getElementById('ready-sync-count');
 
-const statTotalFiltered = document.getElementById('stat-total-filtered');
-const statSelectedCount = document.getElementById('stat-selected-count');
-const statPreviewMatched = document.getElementById('stat-preview-matched');
-const statPreviewRejected = document.getElementById('stat-preview-rejected');
+const statTotalOrca = document.getElementById('stat-total-orca');
+const statTotalMcr = document.getElementById('stat-total-mcr');
+const statMatched7Key = document.getElementById('stat-matched-7key');
+const statTargetSend = document.getElementById('stat-target-send');
 const syncStatusBanner = document.getElementById('sync-status-banner');
 
-const tbody = document.getElementById('sync-tbody');
-const checkAllEl = document.getElementById('check-all');
+const tabAiBtn = document.getElementById('tab-ai-btn');
+const tabMcrBtn = document.getElementById('tab-mcr-btn');
+const tabAiCountEl = document.getElementById('tab-ai-count');
+const tabMcrCountEl = document.getElementById('tab-mcr-count');
+const wrapTableAi = document.getElementById('wrap-table-ai');
+const wrapTableMcr = document.getElementById('wrap-table-mcr');
+const aiTbody = document.getElementById('ai-tbody');
+const mcrTbody = document.getElementById('mcr-tbody');
+const checkAllAiEl = document.getElementById('check-all-ai');
+const checkAllMcrEl = document.getElementById('check-all-mcr');
 const paginationInfoEl = document.getElementById('pagination-info');
 const paginationUlEl = document.getElementById('pagination-ul');
 
 // State
-let allLogs = [];
-let filteredLogs = [];
+let rawOrcaLogs = [];
+let mcrDataset = { logs: [], schedules: [], studioRegistry: [] };
+let unifiedSessions = [];
+let allMcrLogs = [];
+let filteredAiRows = [];
+let filteredMcrRows = [];
+
+let activeView = 'ai'; // 'ai' | 'mcr'
 let currentPage = 1;
 const itemsPerPage = 50;
-const selectedIds = new Set();
-const previewMap = new Map(); // logId -> { success, status, matchType, sessionId, platforms, message, alreadySynced }
+const selectedAiIds = new Set();
+const selectedMcrIds = new Set();
 let activeTargetKey = '';
 let isBusy = false;
+let activeDateStart = null;
+let activeDateEnd = null;
 
 // Init config UI
 const initialConfig = getSheetsSyncConfig();
-activeTargetKey = initialConfig.webhookUrl;
+activeTargetKey = initialConfig.webhookUrl || '__default__';
 if (webhookUrlInput) webhookUrlInput.value = initialConfig.webhookUrl;
 if (toggleFlexibleTime) toggleFlexibleTime.checked = initialConfig.allowFlexibleTime;
 if (toggleAutoSync) toggleAutoSync.checked = initialConfig.autoSyncOnEnd;
@@ -109,6 +126,11 @@ function escapeHtml(value) {
         .replace(/'/g, '&#39;');
 }
 
+function formatNumber(n) {
+    const num = Math.max(0, Math.round(Number(n) || 0));
+    return num.toLocaleString('id-ID');
+}
+
 function showConfigFeedback(type, message) {
     if (!configFeedback) return;
     configFeedback.className = `alert alert-${type} mt-3 mb-0 py-2 px-3 small`;
@@ -126,41 +148,56 @@ function hideSyncBanner() {
     syncStatusBanner.className = 'alert py-2 px-3 small mb-3 d-none';
 }
 
-function getEffectiveSyncMeta(log) {
+function getRowSheetStatus(rowKey) {
     const localMap = getLocalSyncStatusMap(activeTargetKey);
-    const local = localMap[log.id];
-    if (local) return local;
-    return {
-        status: 'pending',
-        sessionId: null,
-        message: '',
-    };
-}
-
-function getLogSyncStatus(log) {
-    const raw = String(getEffectiveSyncMeta(log).status || '').toLowerCase();
-    if (raw === 'synced') return 'synced';
-    if (raw === 'failed') return 'failed';
+    const entry = localMap[rowKey];
+    if (!entry) return 'pending';
+    const st = String(entry.status || '').toLowerCase();
+    if (st === 'synced') return 'synced';
+    if (st === 'failed') return 'failed';
     return 'pending';
 }
 
-function formatNumber(n) {
-    const num = Math.max(0, Math.round(Number(n) || 0));
-    return num.toLocaleString('id-ID');
+function renderSheetStatusBadge(rowKey) {
+    const status = getRowSheetStatus(rowKey);
+    if (status === 'synced') {
+        return `<span class="badge bg-success-subtle text-success border border-success">Tersimpan</span>`;
+    }
+    if (status === 'failed') {
+        return `<span class="badge bg-danger-subtle text-danger border border-danger">Gagal</span>`;
+    }
+    return `<span class="badge bg-secondary-subtle text-secondary border border-secondary">Belum</span>`;
+}
+
+function renderMatchBadge(matchType) {
+    if (matchType === 'exact_7key') {
+        return `<span class="badge bg-success-subtle text-success border border-success">Cocok 7-Key</span>`;
+    }
+    if (matchType === 'flexible_6key') {
+        return `<span class="badge bg-info-subtle text-info border border-info">Toleransi Jam</span>`;
+    }
+    if (matchType === 'orca_only') {
+        return `<span class="badge bg-secondary-subtle text-secondary border border-secondary">ORCA Saja</span>`;
+    }
+    return `<span class="badge bg-warning-subtle text-warning border border-warning">MCR Saja</span>`;
 }
 
 async function refreshConnectionTarget(url, showSuccessAlert = false, shouldRender = true) {
-    if (!isValidSheetsWebhook(url)) return;
+    if (!isValidSheetsWebhook(url)) {
+        connectionBadge.className = 'badge bg-secondary-subtle text-secondary border border-secondary';
+        connectionBadge.textContent = 'Belum dikonfigurasi';
+        return;
+    }
     try {
         const res = await pingSheetsWebhook(url);
         activeTargetKey = res.targetKey || url;
-        if (res.isOrcaV1) {
+        if (res.isStandaloneV1) {
             connectionBadge.className = 'badge bg-success-subtle text-success border border-success';
-            connectionBadge.textContent = `Terhubung • orca-v1 (${res.spreadsheetTitle})`;
+            connectionBadge.textContent = `Terhubung • orca-mcr-v1 (${res.spreadsheetTitle})`;
             if (showSuccessAlert) showConfigFeedback('success', res.message);
         } else {
             connectionBadge.className = 'badge bg-warning-subtle text-warning border border-warning';
-            connectionBadge.textContent = `Versi lama (${res.version})`;
+            connectionBadge.textContent = `Versi (${res.version}) — perlu update Code.gs`;
             if (showSuccessAlert) showConfigFeedback('warning', res.message);
         }
     } catch (err) {
@@ -169,12 +206,11 @@ async function refreshConnectionTarget(url, showSuccessAlert = false, shouldRend
         connectionBadge.textContent = 'Koneksi gagal';
         if (showSuccessAlert) showConfigFeedback('danger', err.message || 'Gagal menghubungi Google Apps Script.');
     } finally {
-        previewMap.clear();
-        if (shouldRender) applyFilters();
+        if (shouldRender) renderActiveTable();
     }
 }
 
-// Config event listeners
+// Config listeners
 btnSaveConfig?.addEventListener('click', async () => {
     const url = webhookUrlInput.value.trim();
     if (!isValidSheetsWebhook(url)) {
@@ -189,9 +225,8 @@ btnSaveConfig?.addEventListener('click', async () => {
 
 toggleFlexibleTime?.addEventListener('change', () => {
     saveSheetsSyncConfig({ allowFlexibleTime: toggleFlexibleTime.checked });
-    previewMap.clear();
-    updateSummaryAndButtons();
-    renderTable();
+    recomputeUnifiedData();
+    applyFilters();
 });
 
 toggleAutoSync?.addEventListener('change', () => {
@@ -199,15 +234,14 @@ toggleAutoSync?.addEventListener('change', () => {
     showConfigFeedback(
         'info',
         toggleAutoSync.checked
-            ? 'Auto-Sync aktif: sesi baru dari Operator View akan otomatis dikirim ke Sheet Tracker saat End Session.'
-            : 'Auto-Sync nonaktif: pengiriman ke Sheet Tracker hanya dilakukan manual dari halaman ini.'
+            ? 'Auto-Sync aktif: sesi baru dari Operator View akan otomatis dikirim ke Spreadsheet saat End Session.'
+            : 'Auto-Sync nonaktif: pengiriman ke Spreadsheet hanya dilakukan manual dari halaman ini.'
     );
 });
 
 btnClearLocalStatus?.addEventListener('click', () => {
     clearLocalSyncStatusMap(activeTargetKey);
-    previewMap.clear();
-    applyFilters();
+    renderActiveTable();
     showConfigFeedback('info', 'Status sync lokal di browser telah direset untuk spreadsheet aktif.');
 });
 
@@ -233,24 +267,58 @@ btnTestWebhook?.addEventListener('click', async () => {
     }
 });
 
+let cachedCodeGsText = '';
+async function loadCodeGsText() {
+    if (cachedCodeGsText) return cachedCodeGsText;
+    const res = await fetch('assets/apps-script/Code.gs');
+    if (!res.ok) throw new Error('Gagal memuat template Code.gs');
+    cachedCodeGsText = await res.text();
+    return cachedCodeGsText;
+}
+
+btnCopyAppsScript?.addEventListener('click', async () => {
+    try {
+        const code = await loadCodeGsText();
+        const box = document.getElementById('apps-script-code-box');
+        if (box) box.value = code;
+        try {
+            await navigator.clipboard.writeText(code);
+            showConfigFeedback('success', 'Kode Google Apps Script (Code.gs) disalin ke clipboard! Tempel di Extensions -> Apps Script pada Spreadsheet Anda.');
+        } catch {
+            // Fallback to modal if clipboard permission denied
+        }
+        const modalEl = document.getElementById('appsScriptModal');
+        if (modalEl && typeof bootstrap !== 'undefined') {
+            new bootstrap.Modal(modalEl).show();
+        }
+    } catch (err) {
+        showConfigFeedback('danger', err.message);
+    }
+});
+
+document.getElementById('btn-modal-copy-gs')?.addEventListener('click', async () => {
+    const box = document.getElementById('apps-script-code-box');
+    if (!box) return;
+    box.select();
+    try {
+        await navigator.clipboard.writeText(box.value);
+        showConfigFeedback('success', 'Kode Google Apps Script (Code.gs) berhasil disalin.');
+    } catch {
+        document.execCommand('copy');
+    }
+});
+
 const MONTH_NAMES_ID = [
     'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
     'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
 ];
-
-function getLogMonthKey(log) {
-    const ymd = normalizeLogDate(log);
-    if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '';
-    return ymd.slice(0, 7);
-}
 
 function formatMonthLabel(ym) {
     const match = /^(\d{4})-(\d{2})$/.exec(String(ym || ''));
     if (!match) return String(ym || '');
     const year = match[1];
     const monthIdx = Number(match[2]) - 1;
-    const monthName = MONTH_NAMES_ID[monthIdx] || match[2];
-    return `${monthName} ${year}`;
+    return `${MONTH_NAMES_ID[monthIdx] || match[2]} ${year}`;
 }
 
 function getMonthDateRange(ym) {
@@ -265,8 +333,22 @@ function getMonthDateRange(ym) {
     };
 }
 
-// Filters & Data loading
+function recomputeUnifiedData() {
+    const allowFlexibleTime = toggleFlexibleTime ? toggleFlexibleTime.checked : true;
+    const synced = syncOrcaAndMcrData(
+        rawOrcaLogs,
+        mcrDataset.logs,
+        mcrDataset.schedules,
+        mcrDataset.studioRegistry,
+        { allowFlexibleTime }
+    );
+    unifiedSessions = synced.unifiedSessions;
+    allMcrLogs = synced.mcrLogs;
+}
+
 function populateFilters() {
+    const combined = [...unifiedSessions, ...allMcrLogs];
+
     const selBranch = fBranch?.value || 'all';
     const selStudio = fStudio.value;
     const selBrand = fBrand.value;
@@ -274,7 +356,7 @@ function populateFilters() {
     const selHost = fHost.value;
     const selMonth = fMonth?.value || 'all';
 
-    const getAvailable = (key, logs) => [...new Set(logs.map((l) => l[key]).filter(Boolean))].sort();
+    const getAvailable = (key, rows) => [...new Set(rows.map((r) => r[key]).filter((v) => v && v !== '-'))].sort();
     const createOpts = (arr, el, currentVal, labelFn = (v) => v) => {
         if (!el || !el.firstElementChild) return;
         el.innerHTML = el.firstElementChild.outerHTML;
@@ -290,184 +372,207 @@ function populateFilters() {
         }
     };
 
-    const matchBranch = (l) => selBranch === 'all' || (l.branch || '').toLowerCase() === selBranch.toLowerCase();
-    const matchMonth = (l) => selMonth === 'all' || getLogMonthKey(l) === selMonth;
-
-    // Populate Month options from all loaded logs (newest first) so user can switch months freely
-    const availableMonths = [...new Set(allLogs.map(getLogMonthKey).filter(Boolean))].sort((a, b) => b.localeCompare(a));
+    const availableMonths = [...new Set(combined.map((r) => (r.date && /^\d{4}-\d{2}/.test(r.date) ? r.date.slice(0, 7) : '')).filter(Boolean))].sort((a, b) => b.localeCompare(a));
     createOpts(availableMonths, fMonth, selMonth, formatMonthLabel);
 
+    const matchBranch = (r) => selBranch === 'all' || (r.location || '').toLowerCase() === selBranch.toLowerCase();
+    const matchMonth = (r) => selMonth === 'all' || (r.date || '').startsWith(selMonth);
+
     createOpts(
-        getAvailable('studio_id', allLogs.filter((l) => matchBranch(l) && matchMonth(l) && (selBrand === 'all' || l.brand === selBrand) && (selPlatform === 'all' || l.platform === selPlatform) && (selHost === 'all' || l.host_name === selHost))),
+        getAvailable('studio', combined.filter((r) => matchBranch(r) && matchMonth(r) && (selBrand === 'all' || r.brand === selBrand) && (selPlatform === 'all' || r.platform === selPlatform) && (selHost === 'all' || r.host === selHost))),
         fStudio,
         selStudio
     );
     createOpts(
-        getAvailable('brand', allLogs.filter((l) => matchBranch(l) && matchMonth(l) && (selStudio === 'all' || l.studio_id === selStudio) && (selPlatform === 'all' || l.platform === selPlatform) && (selHost === 'all' || l.host_name === selHost))),
+        getAvailable('brand', combined.filter((r) => matchBranch(r) && matchMonth(r) && (selStudio === 'all' || r.studio === selStudio) && (selPlatform === 'all' || r.platform === selPlatform) && (selHost === 'all' || r.host === selHost))),
         fBrand,
         selBrand
     );
     createOpts(
-        getAvailable('platform', allLogs.filter((l) => matchBranch(l) && matchMonth(l) && (selStudio === 'all' || l.studio_id === selStudio) && (selBrand === 'all' || l.brand === selBrand) && (selHost === 'all' || l.host_name === selHost))),
+        getAvailable('platform', combined.filter((r) => matchBranch(r) && matchMonth(r) && (selStudio === 'all' || r.studio === selStudio) && (selBrand === 'all' || r.brand === selBrand) && (selHost === 'all' || r.host === selHost))),
         fPlatform,
         selPlatform
     );
     createOpts(
-        getAvailable('host_name', allLogs.filter((l) => matchBranch(l) && matchMonth(l) && (selStudio === 'all' || l.studio_id === selStudio) && (selBrand === 'all' || l.brand === selBrand) && (selPlatform === 'all' || l.platform === selPlatform))),
+        getAvailable('host', combined.filter((r) => matchBranch(r) && matchMonth(r) && (selStudio === 'all' || r.studio === selStudio) && (selBrand === 'all' || r.brand === selBrand) && (selPlatform === 'all' || r.platform === selPlatform))),
         fHost,
         selHost
     );
 }
 
-function applyFilters() {
-    populateFilters();
-
+function rowMatchesFilters(row) {
     const br = fBranch?.value || 'all';
     const s = fStudio.value;
     const b = fBrand.value;
     const p = fPlatform.value;
     const h = fHost.value;
-    const st = fSyncStatus.value;
+    const ms = fMatchStatus.value;
     const mo = fMonth?.value || 'all';
 
-    filteredLogs = allLogs.filter((l) => {
-        const mBranch = br === 'all' || (l.branch || '').toLowerCase() === br.toLowerCase();
-        const mStudio = s === 'all' || l.studio_id === s;
-        const mBrand = b === 'all' || l.brand === b;
-        const mPlatform = p === 'all' || l.platform === p;
-        const mHost = h === 'all' || l.host_name === h;
-        const mStatus = st === 'all' || getLogSyncStatus(l) === st;
-        const mMonth = mo === 'all' || getLogMonthKey(l) === mo;
-        return mBranch && mStudio && mBrand && mPlatform && mHost && mStatus && mMonth;
-    });
+    const mBranch = br === 'all' || (row.location || '').toLowerCase() === br.toLowerCase();
+    const mStudio = s === 'all' || row.studio === s;
+    const mBrand = b === 'all' || row.brand === b;
+    const mPlatform = p === 'all' || row.platform === p;
+    const mHost = h === 'all' || row.host === h;
+    const mMonth = mo === 'all' || (row.date || '').startsWith(mo);
 
-    updateSummaryAndButtons();
-    renderTable();
+    let mRange = true;
+    if (activeDateStart && activeDateEnd && row.date) {
+        mRange = row.date >= activeDateStart && row.date <= activeDateEnd;
+    }
+
+    let mMatch = true;
+    if (ms === 'matched') {
+        mMatch = row.syncMatchType === 'exact_7key' || row.syncMatchType === 'flexible_6key';
+    } else if (ms === 'exact_7key') {
+        mMatch = row.syncMatchType === 'exact_7key';
+    } else if (ms === 'flexible_6key') {
+        mMatch = row.syncMatchType === 'flexible_6key';
+    } else if (ms === 'unmatched') {
+        mMatch = row.syncMatchType === 'orca_only' || row.syncMatchType === 'unmatched';
+    }
+
+    return mBranch && mStudio && mBrand && mPlatform && mHost && mMonth && mRange && mMatch;
 }
 
-function getTargetLogsForAction() {
-    if (selectedIds.size > 0) {
-        return filteredLogs.filter((l) => selectedIds.has(l.id));
-    }
-    return filteredLogs;
+function applyFilters() {
+    populateFilters();
+    filteredAiRows = unifiedSessions.filter(rowMatchesFilters);
+    filteredMcrRows = allMcrLogs.filter(rowMatchesFilters);
+    updateSummaryStats();
+    renderActiveTable();
 }
 
-function updateSummaryAndButtons() {
-    const targetLogs = getTargetLogsForAction();
-    let matchedCount = 0;
-    let rejectedCount = 0;
-
-    targetLogs.forEach((log) => {
-        const prev = previewMap.get(log.id);
-        if (!prev) return;
-        if (prev.success && prev.status === 'matched') matchedCount++;
-        else if (!prev.success) rejectedCount++;
-    });
-
-    statTotalFiltered.textContent = filteredLogs.length;
-    statSelectedCount.textContent = selectedIds.size > 0 ? `${selectedIds.size} dipilih` : `${filteredLogs.length} (semua filter)`;
-    statPreviewMatched.textContent = matchedCount;
-    statPreviewRejected.textContent = rejectedCount;
-    const countEl = document.getElementById('ready-sync-count');
-    if (countEl) countEl.textContent = matchedCount;
-
-    btnPreviewSync.disabled = isBusy || targetLogs.length === 0;
-    btnCommitSync.disabled = isBusy || matchedCount === 0;
+function getTargetPayloadSets() {
+    const aiRows = selectedAiIds.size > 0
+        ? filteredAiRows.filter((r) => selectedAiIds.has(r.id))
+        : filteredAiRows;
+    const mcrRows = selectedMcrIds.size > 0
+        ? filteredMcrRows.filter((r) => selectedMcrIds.has(r.id))
+        : filteredMcrRows;
+    return { aiRows, mcrRows };
 }
 
-function renderStatusBadge(log) {
-    const meta = getEffectiveSyncMeta(log);
-    const status = getLogSyncStatus(log);
-    if (status === 'synced') {
-        const sid = meta.sessionId ? ` title="Session ID: ${escapeHtml(meta.sessionId)}"` : '';
-        return `<span class="badge bg-success-subtle text-success border border-success"${sid}>Sudah Sync</span>`;
-    }
-    if (status === 'failed') {
-        const msg = meta.message ? ` title="${escapeHtml(meta.message)}"` : '';
-        return `<span class="badge bg-danger-subtle text-danger border border-danger"${msg}>Gagal</span>`;
-    }
-    return `<span class="badge bg-secondary-subtle text-secondary border border-secondary">Belum Sync</span>`;
+function updateSummaryStats() {
+    const matchedAiCount = filteredAiRows.filter((r) => r.syncMatchType === 'exact_7key' || r.syncMatchType === 'flexible_6key').length;
+    const { aiRows, mcrRows } = getTargetPayloadSets();
+    const totalTarget = aiRows.length + mcrRows.length;
+
+    if (statTotalOrca) statTotalOrca.textContent = filteredAiRows.length;
+    if (statTotalMcr) statTotalMcr.textContent = filteredMcrRows.length;
+    if (statMatched7Key) statMatched7Key.textContent = matchedAiCount;
+    if (statTargetSend) statTargetSend.textContent = totalTarget;
+    if (readySyncCountEl) readySyncCountEl.textContent = totalTarget;
+    if (tabAiCountEl) tabAiCountEl.textContent = filteredAiRows.length;
+    if (tabMcrCountEl) tabMcrCountEl.textContent = filteredMcrRows.length;
+    if (btnSyncAll) btnSyncAll.disabled = isBusy || totalTarget === 0;
 }
 
-function renderPreviewCell(log) {
-    const prev = previewMap.get(log.id);
-    if (!prev) {
-        const meta = getEffectiveSyncMeta(log);
-        const status = getLogSyncStatus(log);
-        if (status === 'synced' && meta.sessionId) {
-            return `<div class="small text-success">Session: <code>${escapeHtml(meta.sessionId)}</code></div>`;
-        }
-        if (status === 'failed' && meta.message) {
-            return `<div class="small text-danger text-start">${escapeHtml(meta.message)}</div>`;
-        }
-        return `<span class="text-secondary small">Klik Pratinjau untuk cek kecocokan</span>`;
+function renderActiveTable() {
+    updateSummaryStats();
+    if (activeView === 'ai') {
+        wrapTableAi?.classList.remove('d-none');
+        wrapTableMcr?.classList.add('d-none');
+        renderAiTable();
+    } else {
+        wrapTableAi?.classList.add('d-none');
+        wrapTableMcr?.classList.remove('d-none');
+        renderMcrTable();
     }
-
-    if (prev.success && prev.status === 'synced') {
-        return `<div class="small text-success fw-semibold">Tersinkron ✓</div>
-                <div class="small text-secondary">ID: <code>${escapeHtml(prev.sessionId || '')}</code> (${escapeHtml((prev.platforms || []).join(', '))})</div>`;
-    }
-
-    if (prev.success && prev.status === 'matched') {
-        const badge = prev.matchType === 'flexible_time'
-            ? `<span class="badge bg-info-subtle text-info border border-info mb-1">Cocok (Toleransi Jam)</span>`
-            : `<span class="badge bg-success-subtle text-success border border-success mb-1">Cocok (Exact)</span>`;
-        const alreadyNote = prev.alreadySynced
-            ? ` <span class="badge bg-secondary-subtle text-secondary border border-secondary mb-1">Update in-place (sudah ada)</span>`
-            : '';
-        return `${badge}${alreadyNote}<div class="small text-secondary">Target: <code>${escapeHtml(prev.sessionId || '')}</code> (${escapeHtml((prev.platforms || []).join(', '))})</div>`;
-    }
-
-    return `<span class="badge bg-danger-subtle text-danger border border-danger mb-1">Ditolak</span>
-            <div class="small text-danger text-start">${escapeHtml(prev.message || 'Tidak cocok')}</div>`;
 }
 
-function renderTable() {
-    if (filteredLogs.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="13" class="text-center py-5 text-secondary">Tidak ada data sesi yang sesuai dengan filter.</td></tr>`;
+function renderAiTable() {
+    if (filteredAiRows.length === 0) {
+        aiTbody.innerHTML = `<tr><td colspan="20" class="text-center py-5 text-secondary">Tidak ada data AI Monitoring ORCA yang sesuai filter.</td></tr>`;
         paginationInfoEl.textContent = 'Showing 0 of 0 entries';
         paginationUlEl.innerHTML = '';
-        checkAllEl.checked = false;
+        if (checkAllAiEl) checkAllAiEl.checked = false;
         return;
     }
 
-    const totalPages = Math.ceil(filteredLogs.length / itemsPerPage);
+    const totalPages = Math.ceil(filteredAiRows.length / itemsPerPage);
     if (currentPage > totalPages) currentPage = 1;
-
     const startIndex = (currentPage - 1) * itemsPerPage;
-    const pageLogs = filteredLogs.slice(startIndex, startIndex + itemsPerPage);
+    const pageRows = filteredAiRows.slice(startIndex, startIndex + itemsPerPage);
 
-    tbody.innerHTML = pageLogs.map((l) => {
-        const checked = selectedIds.has(l.id) ? 'checked' : '';
-        const dateStr = normalizeLogDate(l) || '-';
-        const locationStr = l.branch || l.location || '-';
-        const totalDur = formatNumber(l.total_duration_seconds);
-        const speaking = formatNumber(l.speaking_seconds);
-        const facing = formatNumber(l.facing_camera_seconds);
-
+    aiTbody.innerHTML = pageRows.map((r) => {
+        const checked = selectedAiIds.has(r.id) ? 'checked' : '';
         return `
         <tr>
-            <td><input class="form-check-input bg-transparent border-secondary row-checkbox" type="checkbox" data-id="${escapeHtml(l.id)}" ${checked}></td>
-            <td class="text-nowrap">${escapeHtml(locationStr)}</td>
-            <td class="text-nowrap fw-medium">${escapeHtml(dateStr)}</td>
-            <td class="text-nowrap">${escapeHtml(l.lsTime || '-')}</td>
-            <td class="text-nowrap">${escapeHtml(l.studio_id || '-')}</td>
-            <td class="fw-medium text-white">${escapeHtml(l.brand || '-')}</td>
-            <td>${escapeHtml(l.platform || '-')}</td>
-            <td class="text-uppercase fw-semibold text-white">${escapeHtml(l.host_name || '-')}</td>
-            <td class="fw-bold text-info font-monospace">${totalDur}</td>
-            <td class="fw-bold text-info font-monospace">${speaking}</td>
-            <td class="fw-bold text-info font-monospace">${facing}</td>
-            <td class="text-nowrap">${renderStatusBadge(l)}</td>
-            <td style="min-width: 220px;">${renderPreviewCell(l)}</td>
+            <td><input class="form-check-input bg-transparent border-secondary ai-row-cb" type="checkbox" data-id="${escapeHtml(r.id)}" ${checked}></td>
+            <td class="text-nowrap">${escapeHtml(r.location)}</td>
+            <td class="text-nowrap fw-medium">${escapeHtml(r.date || '-')}</td>
+            <td class="text-nowrap">${escapeHtml(r.scheduleTime)}</td>
+            <td class="text-nowrap">${escapeHtml(r.studio)}</td>
+            <td class="fw-medium text-white">${escapeHtml(r.brand)}</td>
+            <td>${escapeHtml(r.platform)}</td>
+            <td class="text-uppercase fw-semibold text-white">${escapeHtml(r.host)}</td>
+            <td class="text-nowrap">${renderMatchBadge(r.syncMatchType)}</td>
+            <td class="fw-bold text-info font-monospace">${formatNumber(r.totalDurationSec)}</td>
+            <td class="font-monospace">${formatNumber(r.faceDetectedSec)} <span class="text-secondary">(${r.faceDetectedPct}%)</span></td>
+            <td class="font-monospace text-success">${formatNumber(r.facingCameraSec)} <span class="text-secondary">(${r.facingCameraPct}%)</span></td>
+            <td class="font-monospace">${formatNumber(r.headDownSec)} <span class="text-secondary">(${r.headDownPct}%)</span></td>
+            <td class="font-monospace">${formatNumber(r.notFacingSec)} <span class="text-secondary">(${r.notFacingPct}%)</span></td>
+            <td class="font-monospace">${formatNumber(r.offFrameSec)} <span class="text-secondary">(${r.offFramePct}%)</span></td>
+            <td class="font-monospace text-info">${formatNumber(r.speakingSec)} <span class="text-secondary">(${r.speakingPct}%)</span></td>
+            <td class="font-monospace text-warning">${r.mcrManualHelpCount}x / ${formatNumber(r.mcrManualHelpSeconds)}s</td>
+            <td class="font-monospace text-warning">${r.mcrMicSilenceCount}x / ${formatNumber(r.mcrMicSilenceSeconds)}s</td>
+            <td class="font-monospace text-warning">${r.mcrBackupCount}x / ${formatNumber(r.mcrBackupSeconds)}s</td>
+            <td class="text-nowrap">${renderSheetStatusBadge(`ai:${r.id}`)}</td>
         </tr>`;
     }).join('');
 
-    const allOnPageSelected = pageLogs.length > 0 && pageLogs.every((l) => selectedIds.has(l.id));
-    checkAllEl.checked = allOnPageSelected;
+    if (checkAllAiEl) {
+        checkAllAiEl.checked = pageRows.length > 0 && pageRows.every((r) => selectedAiIds.has(r.id));
+    }
 
-    const endCount = Math.min(startIndex + itemsPerPage, filteredLogs.length);
-    paginationInfoEl.textContent = `Showing ${startIndex + 1} to ${endCount} of ${filteredLogs.length} entries`;
+    const endCount = Math.min(startIndex + itemsPerPage, filteredAiRows.length);
+    paginationInfoEl.textContent = `Showing ${startIndex + 1} to ${endCount} of ${filteredAiRows.length} AI Monitoring sessions`;
+    renderPagination(totalPages);
+}
+
+function renderMcrTable() {
+    if (filteredMcrRows.length === 0) {
+        mcrTbody.innerHTML = `<tr><td colspan="15" class="text-center py-5 text-secondary">Tidak ada data log MCR yang sesuai filter.</td></tr>`;
+        paginationInfoEl.textContent = 'Showing 0 of 0 entries';
+        paginationUlEl.innerHTML = '';
+        if (checkAllMcrEl) checkAllMcrEl.checked = false;
+        return;
+    }
+
+    const totalPages = Math.ceil(filteredMcrRows.length / itemsPerPage);
+    if (currentPage > totalPages) currentPage = 1;
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    const pageRows = filteredMcrRows.slice(startIndex, startIndex + itemsPerPage);
+
+    mcrTbody.innerHTML = pageRows.map((r) => {
+        const checked = selectedMcrIds.has(r.id) ? 'checked' : '';
+        return `
+        <tr>
+            <td><input class="form-check-input bg-transparent border-secondary mcr-row-cb" type="checkbox" data-id="${escapeHtml(r.id)}" ${checked}></td>
+            <td class="text-nowrap">${escapeHtml(r.location)}</td>
+            <td class="text-nowrap fw-medium">${escapeHtml(r.date || '-')}</td>
+            <td class="text-nowrap font-monospace">${escapeHtml(r.eventTime)}</td>
+            <td class="text-nowrap">${escapeHtml(r.scheduleTime)}</td>
+            <td class="text-nowrap">${escapeHtml(r.studio)}</td>
+            <td class="fw-medium text-white">${escapeHtml(r.brand)}</td>
+            <td>${escapeHtml(r.platform)}</td>
+            <td class="text-uppercase fw-semibold text-white">${escapeHtml(r.host)}</td>
+            <td class="font-monospace small">${escapeHtml(r.liveId)}</td>
+            <td class="text-nowrap"><span class="badge bg-dark border border-secondary text-warning">${escapeHtml(r.activityType)}</span></td>
+            <td class="font-monospace text-warning">${formatNumber(r.durationSec)}</td>
+            <td class="text-nowrap">${renderMatchBadge(r.syncMatchType)}</td>
+            <td class="text-start small text-secondary" style="min-width: 240px;">${escapeHtml(r.msg)}</td>
+            <td class="text-nowrap">${renderSheetStatusBadge(`mcr:${r.id}`)}</td>
+        </tr>`;
+    }).join('');
+
+    if (checkAllMcrEl) {
+        checkAllMcrEl.checked = pageRows.length > 0 && pageRows.every((r) => selectedMcrIds.has(r.id));
+    }
+
+    const endCount = Math.min(startIndex + itemsPerPage, filteredMcrRows.length);
+    paginationInfoEl.textContent = `Showing ${startIndex + 1} to ${endCount} of ${filteredMcrRows.length} MCR logs`;
     renderPagination(totalPages);
 }
 
@@ -498,33 +603,68 @@ paginationUlEl?.addEventListener('click', (e) => {
     const next = Number(btn.dataset.page);
     if (Number.isInteger(next) && next >= 1) {
         currentPage = next;
-        renderTable();
+        renderActiveTable();
     }
 });
 
-// Selection checkboxes
-tbody?.addEventListener('change', (e) => {
-    const cb = e.target.closest('.row-checkbox');
+// Tab switches
+tabAiBtn?.addEventListener('click', () => {
+    activeView = 'ai';
+    currentPage = 1;
+    tabAiBtn.classList.add('active');
+    tabMcrBtn?.classList.remove('active');
+    renderActiveTable();
+});
+
+tabMcrBtn?.addEventListener('click', () => {
+    activeView = 'mcr';
+    currentPage = 1;
+    tabMcrBtn.classList.add('active');
+    tabAiBtn?.classList.remove('active');
+    renderActiveTable();
+});
+
+// Row selection listeners
+aiTbody?.addEventListener('change', (e) => {
+    const cb = e.target.closest('.ai-row-cb');
     if (!cb) return;
-    const id = cb.dataset.id;
-    if (cb.checked) selectedIds.add(id);
-    else selectedIds.delete(id);
-    updateSummaryAndButtons();
+    if (cb.checked) selectedAiIds.add(cb.dataset.id);
+    else selectedAiIds.delete(cb.dataset.id);
+    updateSummaryStats();
 });
 
-checkAllEl?.addEventListener('change', () => {
+mcrTbody?.addEventListener('change', (e) => {
+    const cb = e.target.closest('.mcr-row-cb');
+    if (!cb) return;
+    if (cb.checked) selectedMcrIds.add(cb.dataset.id);
+    else selectedMcrIds.delete(cb.dataset.id);
+    updateSummaryStats();
+});
+
+checkAllAiEl?.addEventListener('change', () => {
     const startIndex = (currentPage - 1) * itemsPerPage;
-    const pageLogs = filteredLogs.slice(startIndex, startIndex + itemsPerPage);
-    pageLogs.forEach((l) => {
-        if (checkAllEl.checked) selectedIds.add(l.id);
-        else selectedIds.delete(l.id);
+    const pageRows = filteredAiRows.slice(startIndex, startIndex + itemsPerPage);
+    pageRows.forEach((r) => {
+        if (checkAllAiEl.checked) selectedAiIds.add(r.id);
+        else selectedAiIds.delete(r.id);
     });
-    renderTable();
-    updateSummaryAndButtons();
+    renderAiTable();
+    updateSummaryStats();
 });
 
-// Filter change listeners
-[fBranch, fStudio, fBrand, fPlatform, fHost, fSyncStatus, fMonth].forEach((el) => {
+checkAllMcrEl?.addEventListener('change', () => {
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    const pageRows = filteredMcrRows.slice(startIndex, startIndex + itemsPerPage);
+    pageRows.forEach((r) => {
+        if (checkAllMcrEl.checked) selectedMcrIds.add(r.id);
+        else selectedMcrIds.delete(r.id);
+    });
+    renderMcrTable();
+    updateSummaryStats();
+});
+
+// Filter changes
+[fBranch, fStudio, fBrand, fPlatform, fHost, fMatchStatus, fMonth].forEach((el) => {
     el?.addEventListener('change', () => {
         currentPage = 1;
         applyFilters();
@@ -538,7 +678,20 @@ function formatLocalYmd(dateObj) {
     return `${y}-${m}-${d}`;
 }
 
-// Fetch by Date Range (or selected Month when Date Range is empty)
+async function fetchAllDatasets(start = null, end = null) {
+    const [orcaLogs, mcrData] = await Promise.all([
+        getAllSessionLogs(start, end, 5000),
+        fetchMcrLogsDataset(),
+    ]);
+    rawOrcaLogs = orcaLogs;
+    mcrDataset = mcrData;
+    recomputeUnifiedData();
+    selectedAiIds.clear();
+    selectedMcrIds.clear();
+    currentPage = 1;
+    applyFilters();
+}
+
 btnFetchData?.addEventListener('click', async () => {
     let start = null;
     let end = null;
@@ -549,25 +702,24 @@ btnFetchData?.addEventListener('click', async () => {
         start = formatLocalYmd(fpInstance.selectedDates[0]);
         end = start;
     } else if (fMonth && fMonth.value && fMonth.value !== 'all') {
-        const monthRange = getMonthDateRange(fMonth.value);
-        start = monthRange.start;
-        end = monthRange.end;
+        const range = getMonthDateRange(fMonth.value);
+        start = range.start;
+        end = range.end;
     }
+
+    activeDateStart = start;
+    activeDateEnd = end;
 
     btnFetchData.disabled = true;
     btnFetchData.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
     try {
-        allLogs = await getAllSessionLogs(start, end);
-        selectedIds.clear();
-        previewMap.clear();
+        await fetchAllDatasets(start, end);
         hideSyncBanner();
-        currentPage = 1;
-        applyFilters();
     } catch (err) {
         showSyncBanner('danger', `Gagal memuat data dari Firebase: ${err.message}`);
     } finally {
         btnFetchData.disabled = false;
-        btnFetchData.innerHTML = '<i data-lucide="database" style="width: 14px;"></i> Fetch';
+        btnFetchData.innerHTML = '<i data-lucide="database" style="width: 14px;"></i> Fetch Data';
         try { lucide.createIcons(); } catch {}
     }
 });
@@ -578,18 +730,16 @@ btnResetFilters?.addEventListener('click', async () => {
     fBrand.value = 'all';
     fHost.value = 'all';
     fStudio.value = 'all';
-    fSyncStatus.value = 'all';
+    fMatchStatus.value = 'all';
     if (fMonth) fMonth.value = 'all';
     if (fpInstance) fpInstance.clear();
+    activeDateStart = null;
+    activeDateEnd = null;
 
     btnResetFilters.disabled = true;
     try {
-        allLogs = await getAllSessionLogs();
-        selectedIds.clear();
-        previewMap.clear();
+        await fetchAllDatasets(null, null);
         hideSyncBanner();
-        currentPage = 1;
-        applyFilters();
     } catch (err) {
         showSyncBanner('danger', `Gagal memuat ulang data: ${err.message}`);
     } finally {
@@ -597,154 +747,76 @@ btnResetFilters?.addEventListener('click', async () => {
     }
 });
 
-// Step 1: Preview Matching (no writes)
-btnPreviewSync?.addEventListener('click', async () => {
+// Direct Sync to Google Spreadsheet via Apps Script (AI_MONITORING_SYNC + MCR_LOGS_SYNC)
+btnSyncAll?.addEventListener('click', async () => {
     const webhookUrl = webhookUrlInput.value.trim();
     if (!isValidSheetsWebhook(webhookUrl)) {
-        showSyncBanner('danger', 'URL Google Apps Script tidak valid.');
+        showSyncBanner('danger', 'Masukkan dan simpan URL Web App Google Apps Script (/exec) terlebih dahulu.');
         return;
     }
-    const targets = getTargetLogsForAction();
-    if (targets.length === 0) return;
+
+    const { aiRows, mcrRows } = getTargetPayloadSets();
+    if (aiRows.length === 0 && mcrRows.length === 0) {
+        showSyncBanner('warning', 'Tidak ada data terfilter untuk dikirim ke Spreadsheet.');
+        return;
+    }
 
     isBusy = true;
-    updateSummaryAndButtons();
-    btnPreviewSync.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Memeriksa...';
-    showSyncBanner('info', `Memeriksa kecocokan ${targets.length} log ke Google Sheets (tanpa menulis data)...`);
+    updateSummaryStats();
+    btnSyncAll.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Mengirim...';
+    showSyncBanner('info', `Mengirim ${aiRows.length} data AI Monitoring dan ${mcrRows.length} log MCR langsung ke Google Spreadsheet...`);
 
     try {
         activeTargetKey = await getActiveTargetKey(webhookUrl);
-        const allowFlexibleTime = toggleFlexibleTime.checked;
-        const results = await previewOrcaLogs(webhookUrl, targets, {
-            allowFlexibleTime,
-            onProgress: (done, total) => {
-                showSyncBanner('info', `Memeriksa pratinjau ${done} / ${total} log...`);
-            },
-        });
 
-        let matched = 0;
-        let rejected = 0;
-        results.forEach((res) => {
-            if (!res || !res.sourceId) return;
-            previewMap.set(res.sourceId, res);
-            if (res.success && res.status === 'matched') matched++;
-            else rejected++;
-        });
-
-        showSyncBanner(
-            matched > 0 ? 'success' : 'warning',
-            `Pratinjau selesai: ${matched} log cocok & siap dikirim, ${rejected} log ditolak. Periksa kolom keterangan pada tabel.`
-        );
-    } catch (err) {
-        showSyncBanner('danger', `Pratinjau gagal: ${err.message}`);
-    } finally {
-        isBusy = false;
-        btnPreviewSync.innerHTML = '<i data-lucide="search-check" style="width: 15px;"></i> 1. Pratinjau Pencocokan';
-        try { lucide.createIcons(); } catch {}
-        updateSummaryAndButtons();
-        renderTable();
-    }
-});
-
-// Step 2: Commit Matched Logs to Google Sheets
-btnCommitSync?.addEventListener('click', async () => {
-    const webhookUrl = webhookUrlInput.value.trim();
-    if (!isValidSheetsWebhook(webhookUrl)) {
-        showSyncBanner('danger', 'URL Google Apps Script tidak valid.');
-        return;
-    }
-
-    const targets = getTargetLogsForAction();
-    const readyItems = [];
-    const logById = new Map();
-
-    targets.forEach((log) => {
-        const prev = previewMap.get(log.id);
-        if (prev && prev.success && prev.status === 'matched' && prev.sessionId) {
-            logById.set(log.id, log);
-            readyItems.push({
-                ...mapFirestoreLogToOrcaItem(log),
-                expectedSessionId: prev.sessionId,
+        let aiSummary = { inserted: 0, updated: 0 };
+        if (aiRows.length > 0) {
+            aiSummary = await syncUnifiedSessionsToSheets(webhookUrl, aiRows, {
+                onProgress: (done, total) => {
+                    showSyncBanner('info', `Menulis tab AI_MONITORING_SYNC: ${done} / ${total}...`);
+                },
+            });
+            aiRows.forEach((r) => {
+                saveLocalLogSyncStatus(`ai:${r.id}`, { status: 'synced', sheetName: 'AI_MONITORING_SYNC' }, activeTargetKey);
             });
         }
-    });
 
-    if (readyItems.length === 0) {
-        showSyncBanner('warning', 'Tidak ada baris cocok untuk dikirim. Jalankan Pratinjau terlebih dahulu.');
-        return;
-    }
-
-    isBusy = true;
-    updateSummaryAndButtons();
-    btnCommitSync.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Mengirim...';
-    showSyncBanner('info', `Mengirim ${readyItems.length} log cocok ke Google Sheets...`);
-
-    try {
-        activeTargetKey = await getActiveTargetKey(webhookUrl);
-        const allowFlexibleTime = toggleFlexibleTime.checked;
-        const results = await syncOrcaLogs(webhookUrl, readyItems, {
-            allowFlexibleTime,
-            onProgress: (done, total) => {
-                showSyncBanner('info', `Menyinkronkan ${done} / ${total} log ke Google Sheets...`);
-            },
-        });
-
-        let syncedCount = 0;
-        let failedCount = 0;
-
-        results.forEach((res) => {
-            if (!res || !res.sourceId) return;
-            previewMap.set(res.sourceId, res);
-            const log = logById.get(res.sourceId);
-
-            if (res.success && res.status === 'synced') {
-                syncedCount++;
-                if (log) {
-                    saveLocalLogSyncStatus(log.id, {
-                        status: 'synced',
-                        sessionId: res.sessionId,
-                        platforms: res.platforms,
-                        matchType: res.matchType,
-                        message: res.message,
-                    }, activeTargetKey);
-                }
-            } else {
-                failedCount++;
-                if (log) {
-                    saveLocalLogSyncStatus(log.id, {
-                        status: 'failed',
-                        message: res.message,
-                    }, activeTargetKey);
-                }
-            }
-        });
+        let mcrSummary = { inserted: 0, updated: 0 };
+        if (mcrRows.length > 0) {
+            mcrSummary = await syncMcrLogsToSheets(webhookUrl, mcrRows, {
+                onProgress: (done, total) => {
+                    showSyncBanner('info', `Menulis tab MCR_LOGS_SYNC: ${done} / ${total}...`);
+                },
+            });
+            mcrRows.forEach((r) => {
+                saveLocalLogSyncStatus(`mcr:${r.id}`, { status: 'synced', sheetName: 'MCR_LOGS_SYNC' }, activeTargetKey);
+            });
+        }
 
         showSyncBanner(
-            failedCount === 0 ? 'success' : 'warning',
-            `Sinkronisasi selesai: ${syncedCount} berhasil ditulis ke Google Sheets, ${failedCount} gagal. Buka Orbiz Operator Management → Sheet Tracker & Performa → klik "Muat Hasil ORCA" untuk melihat angka terbaru.`
+            'success',
+            `Berhasil dikirim ke Google Spreadsheet! Tab AI_MONITORING_SYNC: ${aiSummary.inserted} baru, ${aiSummary.updated} diperbarui. Tab MCR_LOGS_SYNC: ${mcrSummary.inserted} baru, ${mcrSummary.updated} diperbarui.`
         );
     } catch (err) {
-        showSyncBanner('danger', `Sinkronisasi gagal: ${err.message}`);
+        showSyncBanner('danger', `Gagal mengirim ke Google Spreadsheet: ${err.message}`);
     } finally {
         isBusy = false;
-        btnCommitSync.innerHTML = `<i data-lucide="upload-cloud" style="width: 15px;"></i> 2. Kirim ke Sheet Tracker (<span id="ready-sync-count">0</span>)`;
+        btnSyncAll.innerHTML = `<i data-lucide="upload-cloud" style="width: 15px;"></i> Kirim ke Spreadsheet (<span id="ready-sync-count">0</span>)`;
         try { lucide.createIcons(); } catch {}
-        updateSummaryAndButtons();
-        renderTable();
+        renderActiveTable();
     }
 });
 
 // Initial load
 async function init() {
     try {
-        const [, logs] = await Promise.all([
+        await Promise.all([
             refreshConnectionTarget(initialConfig.webhookUrl, false, false),
-            getAllSessionLogs(),
+            fetchAllDatasets(null, null),
         ]);
-        allLogs = logs;
-        applyFilters();
     } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="13" class="text-danger text-center py-5">Gagal memuat data dari Firebase: ${escapeHtml(err.message)}</td></tr>`;
+        aiTbody.innerHTML = `<tr><td colspan="20" class="text-danger text-center py-5">Gagal memuat data: ${escapeHtml(err.message)}</td></tr>`;
+        mcrTbody.innerHTML = `<tr><td colspan="15" class="text-danger text-center py-5">Gagal memuat data: ${escapeHtml(err.message)}</td></tr>`;
     }
 }
 

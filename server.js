@@ -21,6 +21,7 @@ const MIME_TYPES = {
   '.wasm': 'application/wasm',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
+  '.gs': 'text/plain; charset=UTF-8',
 };
 
 const server = http.createServer((req, res) => {

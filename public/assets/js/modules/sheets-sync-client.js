@@ -1,20 +1,19 @@
 /**
  * ================================================
- *  ORCA Host Monitoring — Google Sheets Sync Client
- *  Connects ORCA session logs to Orbiz Operator Management
- *  via the shared Google Apps Script webhook (orca-v1).
+ *  ORCA + MCR — Standalone Google Sheets Sync Client
+ *  Sends ALL AI Monitoring ORCA data and ALL MCR Logs
+ *  (synced via 7 keys: Brand, Location, Studio, Host,
+ *   Tanggal, Jam, Platform) directly to Google Sheets
+ *  via standalone Apps Script (orca-mcr-v1).
  * ================================================
  */
 
-export const LEGACY_SHEETS_WEBHOOK =
-    'https://script.google.com/macros/s/AKfycbyei4eZOBMRVjy60ism0LSK5YwSMiWB-0YJoSZEr09KHzcuc_nvedGKHz5biLuObJqRpA/exec';
-export const DEFAULT_SHEETS_WEBHOOK =
-    'https://script.google.com/macros/s/AKfycbyEJNB2VS1cB7nA31psbo1sOROIcRbs7bGi4ofJIK-RjZpmrkXoIo1ws_DYGg4tMlP0hQ/exec';
+import { normalizeOrcaSessionRecord } from './orca-mcr-log-sync.js';
 
-export const SHEETS_SYNC_CONFIG_KEY = 'orca_sheets_sync_config_v1';
-export const SHEETS_SYNC_STATUS_MAP_KEY = 'orca_sheets_sync_status_map_v1';
-export const SHEETS_SYNC_STATUS_MAP_V2_KEY = 'orca_sheets_sync_status_map_v2';
-const BATCH_LIMIT = 10;
+export const SHEETS_SYNC_CONFIG_KEY = 'orca_mcr_sheets_sync_config_v2';
+export const SHEETS_SYNC_STATUS_MAP_V2_KEY = 'orca_mcr_sheets_sync_status_map_v2';
+const SESSION_BATCH_LIMIT = 50;
+const MCR_BATCH_LIMIT = 100;
 const REQUEST_TIMEOUT_MS = 120000;
 const targetKeyCache = new Map();
 
@@ -22,27 +21,7 @@ export function resolveSyncTargetKey(targetOrUrl) {
     if (typeof targetOrUrl === 'string' && targetOrUrl.trim()) {
         return targetOrUrl.trim();
     }
-    return getSheetsSyncConfig().webhookUrl;
-}
-
-/**
- * Groups items by normalized brand name so each Apps Script call only opens 1 brand tab
- * (massively faster on workbooks with 40+ brand tabs), capped at BATCH_LIMIT per request.
- */
-function buildBrandBatches(items) {
-    const byBrand = new Map();
-    for (const item of items) {
-        const key = String(item?.brand || '').trim().toLowerCase() || '__unknown__';
-        if (!byBrand.has(key)) byBrand.set(key, []);
-        byBrand.get(key).push(item);
-    }
-    const batches = [];
-    for (const group of byBrand.values()) {
-        for (let i = 0; i < group.length; i += BATCH_LIMIT) {
-            batches.push(group.slice(i, i + BATCH_LIMIT));
-        }
-    }
-    return batches;
+    return getSheetsSyncConfig().webhookUrl || '__default__';
 }
 
 export function getLocalSyncStatusMap(targetKey = null) {
@@ -72,9 +51,8 @@ export function saveLocalLogSyncStatus(logId, syncMeta, targetKey = null) {
         }
         allTargets[key][logId] = {
             status: syncMeta.status || 'pending',
-            sessionId: syncMeta.sessionId || null,
-            platforms: Array.isArray(syncMeta.platforms) ? syncMeta.platforms : [],
-            matchType: syncMeta.matchType || null,
+            sheetName: syncMeta.sheetName || null,
+            row: syncMeta.row || null,
             message: syncMeta.message || '',
             updatedAt: new Date().toISOString(),
         };
@@ -105,7 +83,7 @@ export function isValidSheetsWebhook(url) {
 
 export function getSheetsSyncConfig() {
     const defaults = {
-        webhookUrl: DEFAULT_SHEETS_WEBHOOK,
+        webhookUrl: '',
         autoSyncOnEnd: true,
         allowFlexibleTime: true,
     };
@@ -115,7 +93,7 @@ export function getSheetsSyncConfig() {
         const parsed = JSON.parse(raw);
         const cleanUrl = typeof parsed.webhookUrl === 'string' ? parsed.webhookUrl.trim() : '';
         return {
-            webhookUrl: isValidSheetsWebhook(cleanUrl) && cleanUrl !== LEGACY_SHEETS_WEBHOOK ? cleanUrl : DEFAULT_SHEETS_WEBHOOK,
+            webhookUrl: isValidSheetsWebhook(cleanUrl) ? cleanUrl : '',
             autoSyncOnEnd: parsed.autoSyncOnEnd !== false,
             allowFlexibleTime: parsed.allowFlexibleTime !== false,
         };
@@ -137,20 +115,16 @@ export function saveSheetsSyncConfig(partial) {
     return next;
 }
 
-/**
- * Normalizes a Firestore log's scheduled date into YYYY-MM-DD (Asia/Jakarta fallback).
- */
 export function normalizeLogDate(log) {
     const raw = String(log?.dateDay || log?.date || '').trim();
     if (raw) {
-        // YYYY-MM-DD or "YYYY-MM-DD Monday"
         const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
         if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
 
-        // DD/MM/YYYY or DD-MM-YYYY
-        const dmyMatch = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+        const dmyMatch = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
         if (dmyMatch) {
-            return `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
+            const yyyy = dmyMatch[3].length === 2 ? `20${dmyMatch[3]}` : dmyMatch[3];
+            return `${yyyy}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
         }
     }
 
@@ -169,32 +143,9 @@ export function normalizeLogDate(log) {
     return raw;
 }
 
-/**
- * Maps an ORCA Firestore session log document to an Apps Script orca-v1 item payload.
- */
-export function mapFirestoreLogToOrcaItem(log) {
-    const totalDurationSec = Math.max(0, Math.round(Number(log?.total_duration_seconds) || 0));
-    const speakingSec = Math.min(totalDurationSec, Math.max(0, Math.round(Number(log?.speaking_seconds) || 0)));
-    const facingCameraSec = Math.min(totalDurationSec, Math.max(0, Math.round(Number(log?.facing_camera_seconds) || 0)));
-
-    return {
-        sourceId: String(log?.id || '').trim(),
-        brand: String(log?.brand || '').trim(),
-        location: String(log?.branch || log?.location || '').trim(),
-        studio: String(log?.studio_id || log?.studio || '').trim(),
-        host: String(log?.host_name || log?.hostName || '').trim(),
-        date: normalizeLogDate(log),
-        time: String(log?.lsTime || '').trim(),
-        platform: String(log?.platform || '').trim(),
-        totalDurationSec,
-        speakingSec,
-        facingCameraSec,
-    };
-}
-
 async function postToAppsScript(webhookUrl, payload) {
     if (!isValidSheetsWebhook(webhookUrl)) {
-        throw new Error('URL Google Apps Script tidak valid. Harus berakhiran /exec.');
+        throw new Error('URL Google Apps Script tidak valid. Harus berawal https://script.google.com/macros/s/... dan berakhiran /exec.');
     }
 
     const controller = new AbortController();
@@ -213,11 +164,10 @@ async function postToAppsScript(webhookUrl, payload) {
             throw new Error(`HTTP ${res.status}: ${errText || res.statusText}`);
         }
 
-        const data = await res.json();
-        return data;
+        return await res.json();
     } catch (err) {
         if (err && err.name === 'AbortError') {
-            throw new Error('Request ke Google Apps Script timeout (120 detik). Coba filter per brand atau tanggal lebih sempit.');
+            throw new Error('Request ke Google Apps Script timeout (120 detik). Coba perkecil filter tanggal atau kirim per halaman.');
         }
         throw err;
     } finally {
@@ -225,9 +175,6 @@ async function postToAppsScript(webhookUrl, payload) {
     }
 }
 
-/**
- * Tests connectivity and checks whether the deployed script supports orca-v1.
- */
 export async function pingSheetsWebhook(webhookUrl) {
     const body = await postToAppsScript(webhookUrl, { action: 'ping' });
     if (!body || !body.success) {
@@ -236,17 +183,20 @@ export async function pingSheetsWebhook(webhookUrl) {
     const spreadsheetId = String(body.spreadsheetId || '').trim();
     const targetKey = spreadsheetId || webhookUrl.trim();
     targetKeyCache.set(webhookUrl.trim(), targetKey);
+
+    const isStandaloneV1 = body.version === 'orca-mcr-v1';
     return {
         success: true,
-        version: body.version || 'legacy',
-        isOrcaV1: body.version === 'orca-v1',
+        version: body.version || 'unknown',
+        isStandaloneV1,
         spreadsheetId,
         spreadsheetTitle: body.spreadsheetTitle || '-',
+        spreadsheetUrl: body.spreadsheetUrl || '',
         targetKey,
         sheets: Array.isArray(body.sheets) ? body.sheets : [],
-        message: body.version === 'orca-v1'
-            ? `Terhubung ke "${body.spreadsheetTitle || 'Spreadsheet'}" (versi orca-v1 siap).`
-            : `Terhubung, tetapi deployment masih versi lama (${body.version || 'unknown'}). Deploy ulang Code.gs terbaru.`,
+        message: isStandaloneV1
+            ? `Terhubung ke "${body.spreadsheetTitle || 'Spreadsheet'}" (versi orca-mcr-v1 siap).`
+            : `Terhubung ke "${body.spreadsheetTitle || 'Spreadsheet'}", tetapi versi Apps Script (${body.version || 'unknown'}) bukan orca-mcr-v1. Salin & deploy Code.gs terbaru.`,
     };
 }
 
@@ -262,72 +212,74 @@ export async function getActiveTargetKey(webhookUrl) {
     }
 }
 
-/**
- * Previews matching for an array of Firestore log documents without writing to Sheets.
- */
-export async function previewOrcaLogs(webhookUrl, logs, options = {}) {
-    const allowFlexibleTime = options.allowFlexibleTime !== false;
-    const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
-    const items = logs.map(mapFirestoreLogToOrcaItem);
-    const batches = buildBrandBatches(items);
+async function sendInBatches(webhookUrl, action, items, batchSize, onProgress) {
+    const list = Array.isArray(items) ? items : [];
     const allResults = [];
-    let processedCount = 0;
+    let inserted = 0;
+    let updated = 0;
 
-    for (const batch of batches) {
+    for (let i = 0; i < list.length; i += batchSize) {
+        const batch = list.slice(i, i + batchSize);
         const body = await postToAppsScript(webhookUrl, {
-            action: 'preview_orca',
-            allowFlexibleTime,
+            action,
             items: batch,
         });
 
-        if (!body || !Array.isArray(body.results)) {
-            throw new Error(body?.message || 'Respons pratinjau dari Apps Script tidak valid.');
+        if (!body || !body.success) {
+            throw new Error(body?.message || `Gagal menjalankan ${action} pada Google Apps Script.`);
         }
 
-        allResults.push(...body.results);
-        processedCount += batch.length;
-        if (onProgress) onProgress(Math.min(processedCount, items.length), items.length);
+        inserted += Number(body.inserted || 0);
+        updated += Number(body.updated || 0);
+        if (Array.isArray(body.results)) {
+            allResults.push(...body.results);
+        }
+        if (typeof onProgress === 'function') {
+            onProgress(Math.min(i + batch.length, list.length), list.length);
+        }
     }
 
-    return allResults;
+    return {
+        inserted,
+        updated,
+        totalProcessed: inserted + updated,
+        results: allResults,
+    };
 }
 
 /**
- * Commits previously matched items (each must include expectedSessionId) to Google Sheets.
+ * Syncs unified ORCA AI Monitoring + matched MCR summary rows directly to Spreadsheet (`AI_MONITORING_SYNC`).
  */
-export async function syncOrcaLogs(webhookUrl, matchedItems, options = {}) {
-    const allowFlexibleTime = options.allowFlexibleTime !== false;
-    const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
-    const batches = buildBrandBatches(matchedItems);
-    const allResults = [];
-    let processedCount = 0;
-
-    for (const batch of batches) {
-        const body = await postToAppsScript(webhookUrl, {
-            action: 'sync_orca',
-            allowFlexibleTime,
-            items: batch,
-        });
-
-        if (!body || !Array.isArray(body.results)) {
-            throw new Error(body?.message || 'Respons sinkronisasi dari Apps Script tidak valid.');
-        }
-
-        allResults.push(...body.results);
-        processedCount += batch.length;
-        if (onProgress) onProgress(Math.min(processedCount, matchedItems.length), matchedItems.length);
-    }
-
-    return allResults;
+export async function syncUnifiedSessionsToSheets(webhookUrl, unifiedSessions, options = {}) {
+    return await sendInBatches(
+        webhookUrl,
+        'sync_unified_sessions',
+        unifiedSessions,
+        SESSION_BATCH_LIMIT,
+        options.onProgress
+    );
 }
 
 /**
- * Background auto-sync helper for a single newly saved session log.
+ * Syncs individual MCR operational log rows directly to Spreadsheet (`MCR_LOGS_SYNC`).
+ */
+export async function syncMcrLogsToSheets(webhookUrl, mcrLogs, options = {}) {
+    return await sendInBatches(
+        webhookUrl,
+        'sync_mcr_logs',
+        mcrLogs,
+        MCR_BATCH_LIMIT,
+        options.onProgress
+    );
+}
+
+/**
+ * Background auto-sync helper when an Operator ends a session in monitor.html.
  */
 export async function autoSyncSingleLog(log) {
     const config = getSheetsSyncConfig();
     if (!config.autoSyncOnEnd || !isValidSheetsWebhook(config.webhookUrl)) {
-        return { skipped: true, status: 'pending', message: 'Auto-sync nonaktif.' };
+        return { skipped: true, status: 'pending', message: 'Auto-sync nonaktif atau URL Apps Script belum diatur.' };
     }
 
     let targetKey = config.webhookUrl;
@@ -338,70 +290,31 @@ export async function autoSyncSingleLog(log) {
     }
 
     try {
-        const previewResults = await previewOrcaLogs(config.webhookUrl, [log], {
-            allowFlexibleTime: config.allowFlexibleTime,
-        });
-        const preview = previewResults[0];
-
-        if (!preview || !preview.success || !preview.sessionId) {
-            const msg = String(preview?.message || '');
-            if (msg.includes('Tab brand tidak ditemukan') || msg.includes('Sesi tidak cocok')) {
-                try {
-                    const staged = await postToAppsScript(config.webhookUrl, {
-                        action: 'stage_orca',
-                        allowFlexibleTime: config.allowFlexibleTime,
-                        item: mapFirestoreLogToOrcaItem(log),
-                    });
-                    if (staged && staged.success) {
-                        return {
-                            skipped: false,
-                            targetKey,
-                            status: staged.status === 'synced' ? 'synced' : 'pending',
-                            sessionId: staged.sessionId || null,
-                            platforms: staged.platforms || [],
-                            matchType: staged.matchType || null,
-                            message: staged.message || 'Disimpan di antrean tunggu jadwal Sheet Tracker.',
-                        };
-                    }
-                } catch {
-                    // Fallback gracefully if Apps Script deployment has not yet enabled stage_orca
-                }
-            }
-            return {
-                skipped: false,
-                targetKey,
-                status: 'failed',
-                message: preview?.message || 'Sesi tidak cocok di Sheet Tracker.',
-            };
-        }
-
-        const item = {
-            ...mapFirestoreLogToOrcaItem(log),
-            expectedSessionId: preview.sessionId,
+        const normalized = {
+            ...normalizeOrcaSessionRecord(log),
+            syncMatchType: 'orca_only',
+            mcrLogCount: 0,
+            mcrManualHelpCount: 0,
+            mcrManualHelpSeconds: 0,
+            mcrMicSilenceCount: 0,
+            mcrMicSilenceSeconds: 0,
+            mcrBackupCount: 0,
+            mcrBackupSeconds: 0,
+            mcrAcknowledgeCount: 0,
+            mcrSystemCount: 0,
+            mcrLiveIds: '-',
+            mcrActivitiesSummary: '-',
         };
 
-        const syncResults = await syncOrcaLogs(config.webhookUrl, [item], {
-            allowFlexibleTime: config.allowFlexibleTime,
-        });
-        const synced = syncResults[0];
-
-        if (!synced || !synced.success) {
-            return {
-                skipped: false,
-                targetKey,
-                status: 'failed',
-                message: synced?.message || 'Gagal menulis hasil ke Sheet Tracker.',
-            };
-        }
-
+        const res = await syncUnifiedSessionsToSheets(config.webhookUrl, [normalized]);
+        const first = res.results[0];
         return {
             skipped: false,
             targetKey,
             status: 'synced',
-            sessionId: synced.sessionId,
-            platforms: synced.platforms || [],
-            matchType: synced.matchType || preview.matchType || 'exact',
-            message: synced.message || 'Tersinkron',
+            sheetName: 'AI_MONITORING_SYNC',
+            row: first?.row || null,
+            message: 'Tersinkron otomatis ke Spreadsheet.',
         };
     } catch (err) {
         return {

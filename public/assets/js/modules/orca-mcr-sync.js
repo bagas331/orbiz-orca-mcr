@@ -117,3 +117,42 @@ export async function clearOrcaSyncedSchedulesFromMcr(branch, organization) {
 
     return { removed };
 }
+
+/**
+ * Strictly read-only fetch of MCR operational logs (`orbiz_help_logs`),
+ * schedules (`fids_data`), and studio registry (`orbiz_help_system/studio_registry`)
+ * for enriching and synchronizing MCR logs with ORCA AI Monitoring sessions.
+ */
+export async function fetchMcrLogsDataset() {
+    const { mcrRtdb, mcrAuth } = getMcrFirebaseClients();
+    await ensureMcrAuth(mcrAuth);
+
+    const [logsSnap, schedules, registrySnap] = await Promise.all([
+        get(ref(mcrRtdb, 'orbiz_help_logs')),
+        readExistingMcrSchedules(mcrRtdb),
+        get(ref(mcrRtdb, 'orbiz_help_system/studio_registry')),
+    ]);
+
+    const rawLogsObj = logsSnap.val();
+    const logs = [];
+    if (rawLogsObj && typeof rawLogsObj === 'object') {
+        for (const [id, val] of Object.entries(rawLogsObj)) {
+            if (!val || typeof val !== 'object') continue;
+            logs.push({ id, ...val });
+        }
+    }
+    logs.sort((a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0));
+
+    const rawRegistry = registrySnap.val();
+    const studioRegistry = rawRegistry && typeof rawRegistry === 'object'
+        ? Object.values(rawRegistry)
+            .filter(item => item && typeof item === 'object' && item.id)
+            .sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true }))
+        : [];
+
+    return {
+        logs,
+        schedules: Array.isArray(schedules) ? schedules : [],
+        studioRegistry,
+    };
+}

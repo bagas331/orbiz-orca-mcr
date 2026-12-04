@@ -345,12 +345,13 @@ export async function updateSessionSyncStatus(docId, syncMeta) {
     });
 }
 
-export async function getAllSessionLogs(startDate = null, endDate = null) {
+export async function getAllSessionLogs(startDate = null, endDate = null, maxLimit = 1000) {
     let qArgs = [collection(db, "sessions")];
     if (startDate) qArgs.push(where("timestamp", ">=", startDate + "T00:00:00.000Z"));
     if (endDate) qArgs.push(where("timestamp", "<=", endDate + "T23:59:59.999Z"));
     qArgs.push(orderBy("timestamp", "desc"));
-    qArgs.push(limit(1000));
+    const safeLimit = Number.isInteger(maxLimit) && maxLimit > 0 ? Math.min(maxLimit, 5000) : 1000;
+    qArgs.push(limit(safeLimit));
     
     const q = query(...qArgs);
     const snapshot = await getDocs(q);
