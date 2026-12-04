@@ -385,3 +385,199 @@ select option {
         min-height: 450px;
     }
 }
+
+/* ================================================
+   8. PORTAL HUB & EMBEDDED DATA MANAGEMENT STYLES
+   ================================================ */
+.portal-main {
+    max-width: 1180px;
+    width: 100%;
+}
+
+.portal-eyebrow {
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--theme-text-muted);
+}
+
+.portal-title {
+    font-family: 'Outfit', sans-serif;
+    font-size: clamp(1.65rem, 2.6vw, 2.15rem);
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    color: var(--theme-text);
+}
+
+.portal-card {
+    background-color: var(--theme-surface);
+    border: 1px solid var(--theme-border);
+    border-radius: 16px;
+    padding: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.2s ease;
+}
+
+.portal-card:hover {
+    border-color: #334155;
+    background-color: #181E29;
+    transform: translateY(-2px);
+}
+
+.portal-card:focus-within {
+    border-color: var(--theme-primary);
+}
+
+.portal-icon-box {
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+    background-color: rgba(11, 14, 20, 0.7);
+    border: 1px solid var(--theme-border);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.portal-icon-box.accent-blue {
+    color: #60A5FA;
+}
+
+.portal-icon-box.accent-amber {
+    color: #FBBF24;
+}
+
+.portal-icon-box.accent-emerald {
+    color: #34D399;
+}
+
+.portal-index {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.75rem;
+    color: #6B7280;
+    letter-spacing: 0.04em;
+}
+
+.portal-sublinks {
+    border-top: 1px solid var(--theme-border);
+    margin-top: 1.25rem;
+    padding-top: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.portal-sublink {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.45rem 0.55rem;
+    border-radius: 8px;
+    font-size: 0.835rem;
+    color: var(--theme-text-muted);
+    text-decoration: none;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.portal-sublink:hover {
+    background-color: rgba(255, 255, 255, 0.04);
+    color: var(--theme-text);
+}
+
+.portal-cta {
+    margin-top: 1.25rem;
+    border-radius: 8px;
+    font-size: 0.875rem;
+    font-weight: 500;
+    padding: 0.6rem 0.9rem;
+}
+
+.portal-cta-secondary {
+    background-color: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--theme-border);
+    color: var(--theme-text);
+}
+
+.portal-cta-secondary:hover {
+    background-color: rgba(255, 255, 255, 0.07);
+    border-color: #475569;
+    color: #ffffff;
+}
+
+.portal-clock {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.8rem;
+    color: var(--theme-text-muted);
+    border: 1px solid var(--theme-border);
+    background-color: rgba(21, 26, 35, 0.65);
+    border-radius: 8px;
+    padding: 0.3rem 0.65rem;
+}
+
+/* Unified Data Management Frame */
+.dm-tabs {
+    border-bottom: 1px solid var(--theme-border);
+}
+
+.dm-tabs .nav-link {
+    color: var(--theme-text-muted);
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    padding: 0.7rem 1rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    background: transparent;
+    transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.dm-tabs .nav-link:hover {
+    color: var(--theme-text);
+}
+
+.dm-tabs .nav-link.active {
+    color: var(--theme-text);
+    background: transparent;
+    border-bottom-color: var(--theme-primary);
+}
+
+.dm-frame-wrap {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+    background-color: var(--theme-bg);
+}
+
+.dm-frame {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    display: block;
+    background-color: var(--theme-bg);
+}
+
+.dm-frame.d-none {
+    display: none !important;
+}
+
+/* Seamless Embed Mode for admin.html?embed=upload and sheets-sync.html?embed=sync */
+body.embed-mode {
+    background-color: var(--theme-bg) !important;
+}
+
+body.embed-mode > nav.navbar,
+body.embed-mode > footer {
+    display: none !important;
+}
+
+body.embed-mode #adminTabs {
+    display: none !important;
+}
+
+body.embed-mode > .container-fluid {
+    padding: 1.25rem 1.5rem !important;
+}

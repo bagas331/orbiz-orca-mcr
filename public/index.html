@@ -3,297 +3,229 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="ORCA Host Monitoring System — Real-time AI-powered face detection, gaze tracking, and voice activity monitoring for live streaming operators.">
-    <title>ORCA — Host Monitoring System</title>
+    <meta name="description" content="ORBIZ Operational Hub — Akses terpadu AI Monitoring ORCA, MCR (Master Control Room), dan Management Data.">
+    <title>ORBIZ — Operational Hub</title>
     <link rel="icon" type="image/png" href="assets/images/orbizlogo.png">
-    
+
     <!-- Bootstrap 5 CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
-    
-    <!-- Google Fonts: Inter + Outfit -->
+
+    <!-- Google Fonts (same family as ORCA pages) -->
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="assets/css/style.css?v=5">
-    
+
+    <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
-    <!-- ort.min.js deferred: MediaPipe vision bundle is loaded on demand by face-detector.js -->
-    <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/ort.min.js" defer crossorigin="anonymous"></script>
+
+    <!-- Shared ORCA Stylesheet -->
+    <link rel="stylesheet" href="assets/css/style.css?v=6">
+    <script src="assets/js/nav-back.js"></script>
 </head>
-<body class="d-flex flex-column vh-100">
+<body class="d-flex flex-column min-vh-100">
 
-    <!-- Loading Screen -->
-    <div id="loading-screen">
-        <h2 class="mb-4 d-flex align-items-center gap-2">
-            <i data-lucide="activity" class="icon-lg"></i> ORCA
-        </h2>
-        <div class="progress w-25 mb-3" style="height: 5px;">
-            <div id="loading-bar" class="progress-bar" role="progressbar" style="width: 0%"></div>
-        </div>
-        <p id="loading-status" class="text-secondary small">Initializing system...</p>
-        <button id="btn-enable-camera" class="btn btn-outline-light btn-sm d-none mt-3">
-            <i data-lucide="camera" class="icon-sm me-1"></i> Enable Camera
-        </button>
-    </div>
-
-    <!-- Main App Container -->
-    <div id="app-container" class="d-none flex-column h-100">
-        
-        <!-- Navbar -->
-        <nav class="navbar navbar-expand-lg navbar-dark bg-dark py-2 px-4 shadow-sm">
-            <div class="container-fluid px-0">
-                <a class="navbar-brand d-flex align-items-center gap-2 fs-6 fw-semibold" href="#">
-                    <i data-lucide="radio" class="icon-md text-white"></i> ORCA <span class="text-secondary fw-normal px-2">|</span> Host Monitoring System
+    <!-- Top Navbar -->
+    <nav class="navbar navbar-dark py-3 px-4">
+        <div class="container-fluid px-0 portal-main mx-auto">
+            <div class="d-flex align-items-center gap-2">
+                <button id="portal-back-btn" type="button" onclick="orbizGoBack()" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1" title="Kembali ke halaman sebelumnya">
+                    <i data-lucide="arrow-left" style="width: 14px; height: 14px;"></i>
+                    <span class="d-none d-sm-inline">Back</span>
+                </button>
+                <a class="navbar-brand d-flex align-items-center gap-2 fs-6 fw-semibold text-white mb-0 ms-1" href="index.html">
+                    <img src="assets/images/orbizlogo.png" alt="ORBIZ Logo" width="24" height="24" class="rounded-1">
+                    <span>ORBIZ</span>
+                    <span class="text-secondary fw-normal px-1">|</span>
+                    <span class="text-secondary fw-medium">Operational Hub</span>
                 </a>
-                <span class="badge bg-secondary ms-2 text-uppercase letter-spacing-1">Operator</span>
-                
-                <div class="ms-auto d-flex align-items-center gap-3">
-                    <a href="login.html" class="btn btn-outline-light btn-sm d-flex align-items-center gap-1">
-                        <i data-lucide="lock" class="icon-sm"></i> Admin Login
-                    </a>
-                    <div class="border border-secondary rounded px-3 py-1 bg-dark d-flex align-items-center gap-2">
-                        <span id="system-dot" class="dot-ready"></span>
-                        <span id="system-status-text" class="small text-secondary fw-medium">System Ready</span>
-                    </div>
-                </div>
             </div>
-        </nav>
 
-        <!-- Main Content -->
-        <div class="container-fluid flex-grow-1 p-4 overflow-auto">
-            <div class="row h-100 g-4">
-                
-                <!-- Left Sidebar (Controls) — On mobile: appears BELOW camera -->
-                <div class="col-lg-3 d-flex flex-column gap-4 overflow-auto h-100 pb-2 order-2 order-lg-1">
-                    
-                    <!-- Setup Session Card -->
-                    <div class="card shadow-sm">
-                        <div class="card-header bg-transparent border-secondary py-3 d-flex align-items-center gap-2">
-                            <i data-lucide="play-circle" class="icon-md text-secondary"></i>
-                            <h6 class="mb-0 fw-semibold">Session Setup</h6>
-                        </div>
-                        <div class="card-body d-flex flex-column gap-3">
-                            <div>
-                                <label for="studio" class="form-label small text-secondary">Select Studio</label>
-                                <select id="studio" class="form-select form-select-sm" required>
-                                    <option value="" disabled selected>Loading Schedule from Cloud...</option>
-                                </select>
-                            </div>
-
-                            <div class="bg-dark rounded p-3" style="border: 1px solid var(--theme-border);">
-                                <div class="d-flex justify-content-between mb-2 small">
-                                    <span class="text-secondary">Host</span>
-                                    <span id="info-host" class="fw-medium text-end">-</span>
-                                </div>
-                                <div class="d-flex justify-content-between mb-2 small">
-                                    <span class="text-secondary">Brand</span>
-                                    <span id="info-brand" class="fw-medium text-end">-</span>
-                                </div>
-                                <div class="d-flex justify-content-between mb-2 small">
-                                    <span class="text-secondary">Date</span>
-                                    <span id="info-date" class="fw-medium text-end">-</span>
-                                </div>
-                                <div class="d-flex justify-content-between small">
-                                    <span class="text-secondary">Schedule</span>
-                                    <span id="info-time" class="fw-medium text-end">-</span>
-                                </div>
-                            </div>
-
-                            <div class="d-grid gap-2 mt-2">
-                                <button type="button" id="btn-start" class="btn btn-primary btn-sm d-flex align-items-center justify-content-center gap-2">
-                                    <i data-lucide="play" class="icon-sm"></i> Start Session
-                                </button>
-                                <button type="button" id="btn-stop" class="btn btn-danger btn-sm d-flex align-items-center justify-content-center gap-2" disabled>
-                                    <i data-lucide="square" class="icon-sm"></i> End Session
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Device Settings Card -->
-                    <div class="card shadow-sm">
-                        <div class="card-header bg-transparent border-secondary py-3 d-flex align-items-center gap-2">
-                            <i data-lucide="sliders-horizontal" class="icon-md text-secondary"></i>
-                            <h6 class="mb-0 fw-semibold">Device Settings</h6>
-                        </div>
-                        <div class="card-body d-flex flex-column gap-3">
-                            <div>
-                                <label for="camera-select" class="form-label small text-secondary">Camera Source</label>
-                                <select id="camera-select" class="form-select form-select-sm"></select>
-                            </div>
-                            
-                            <div>
-                                <label for="mic-select" class="form-label small text-secondary">Microphone Source</label>
-                                <select id="mic-select" class="form-select form-select-sm"></select>
-                            </div>
-
-                            <div class="mt-2">
-                                <div class="d-flex justify-content-between align-items-center mb-1">
-                                    <label for="vad-slider" class="form-label small text-secondary mb-0">Mic Sensitivity (VAD)</label>
-                                    <span id="vad-val" class="small text-secondary">0.020</span>
-                                </div>
-                                <input type="range" class="form-range" id="vad-slider" min="0.01" max="0.3" step="0.01" value="0.02">
-                                <!-- Visual Volume Bar -->
-                                <div class="progress mt-2 bg-secondary bg-opacity-25" style="height: 6px;">
-                                    <div id="vad-meter-bar" class="progress-bar bg-secondary" role="progressbar" style="width: 0%; transition: width 0.1s ease-out, background-color 0.2s;"></div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Right Column (Camera & Stats) — On mobile: appears FIRST -->
-                <div class="col-lg-9 d-flex flex-column h-100 order-1 order-lg-2">
-                    
-                    <!-- Camera Container -->
-                    <div class="camera-container rounded shadow-sm border border-secondary flex-grow-1">
-                        
-                        <!-- Badges -->
-                        <div class="live-status-overlay">
-                            <span id="badge-face" class="badge bg-danger d-flex align-items-center gap-2 border border-secondary opacity-75">
-                                <span class="dot-ready bg-white"></span> Face
-                            </span>
-                            <span id="badge-pose" class="badge bg-dark d-flex align-items-center gap-2 border border-secondary opacity-75">
-                                <span class="dot-ready bg-white"></span> Pose: -
-                            </span>
-                            <span id="badge-speak" class="badge bg-dark d-flex align-items-center gap-2 border border-secondary opacity-75">
-                                <span class="dot-ready bg-white"></span> Voice
-                            </span>
-                            <span id="fps-badge" class="badge bg-transparent border-0 text-secondary align-self-center">0 FPS</span>
-                        </div>
-
-                        <!-- Rec Indicator -->
-                        <div id="rec-overlay" class="rec-indicator badge bg-danger d-none flex-column align-items-center gap-1 py-2 px-3 shadow">
-                            <div class="d-flex align-items-center gap-2">
-                                <span class="dot-pulse"></span> REC
-                            </div>
-                            <small class="fw-normal mt-1" style="font-size: 0.65rem; opacity: 0.9; letter-spacing: 0.5px;">JANGAN REFRESH / CLOSE TAB!</small>
-                        </div>
-                        
-                        <div id="no-camera-overlay" class="overlay-center d-none">
-                            <i data-lucide="video-off" class="text-secondary mb-3" style="width:48px; height:48px;"></i>
-                            <p class="text-white">Camera feed not available</p>
-                        </div>
-
-                        <video id="camera-video" playsinline muted></video>
-                        <canvas id="overlay-canvas"></canvas>
-                    </div>
-
-                    <!-- Stats Row -->
-                    <div class="row g-3 mt-1">
-                        <div class="col-6 col-md-4 col-xl-2">
-                            <div class="card shadow-sm h-100">
-                                <div class="card-body p-3">
-                                    <div class="d-flex align-items-center gap-2 mb-2 text-secondary small fw-medium">
-                                        <i data-lucide="clock" class="icon-sm"></i> Duration
-                                    </div>
-                                    <h4 class="mb-0 fw-semibold" id="stat-duration">0s</h4>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-6 col-md-4 col-xl-2">
-                            <div class="card shadow-sm h-100">
-                                <div class="card-body p-3">
-                                    <div class="d-flex align-items-center gap-2 mb-2 text-secondary small fw-medium">
-                                        <i data-lucide="mic" class="icon-sm"></i> Speaking
-                                    </div>
-                                    <h4 class="mb-0 fw-semibold" id="stat-speaking">0s</h4>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-6 col-md-4 col-xl-2">
-                            <div class="card shadow-sm h-100">
-                                <div class="card-body p-3">
-                                    <div class="d-flex align-items-center gap-2 mb-2 text-secondary small fw-medium">
-                                        <i data-lucide="user-check" class="icon-sm"></i> Facing Cam
-                                    </div>
-                                    <h4 class="mb-0 fw-semibold" id="stat-facing">0s</h4>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-6 col-md-4 col-xl-2">
-                            <div class="card shadow-sm h-100">
-                                <div class="card-body p-3">
-                                    <div class="d-flex align-items-center gap-2 mb-2 text-secondary small fw-medium">
-                                        <i data-lucide="arrow-down" class="icon-sm"></i> Head Down
-                                    </div>
-                                    <h4 class="mb-0 fw-semibold" id="stat-head-down">0s</h4>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-6 col-md-4 col-xl-2">
-                            <div class="card shadow-sm h-100">
-                                <div class="card-body p-3">
-                                    <div class="d-flex align-items-center gap-2 mb-2 text-secondary small fw-medium">
-                                        <i data-lucide="user-x" class="icon-sm"></i> Not Facing
-                                    </div>
-                                    <h4 class="mb-0 fw-semibold" id="stat-not-facing">0s</h4>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-6 col-md-4 col-xl-2">
-                            <div class="card shadow-sm h-100">
-                                <div class="card-body p-3">
-                                    <div class="d-flex align-items-center gap-2 mb-2 text-secondary small fw-medium">
-                                        <i data-lucide="eye-off" class="icon-sm"></i> Off Frame
-                                    </div>
-                                    <h4 class="mb-0 fw-semibold" id="stat-off-frame">0s</h4>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                </div>
+            <div class="ms-auto d-flex align-items-center gap-2 gap-md-3">
+                <span id="portal-clock" class="portal-clock d-none d-sm-inline-block">--:--:--</span>
+                <span id="portal-auth-info" class="small text-secondary d-none">
+                    <strong class="text-white" id="portal-username"></strong>
+                </span>
+                <a id="portal-login-btn" href="login.html" class="btn btn-outline-light btn-sm d-inline-flex align-items-center gap-1">
+                    <i data-lucide="lock" style="width: 14px; height: 14px;"></i>
+                    <span>Sign In</span>
+                </a>
+                <button id="portal-logout-btn" type="button" class="btn btn-outline-secondary btn-sm d-none">
+                    Logout
+                </button>
             </div>
         </div>
-    </div>
+    </nav>
 
-    <!-- Branch Selection Modal -->
-    <div class="modal fade" id="branchModal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content bg-dark border-secondary">
-                <div class="modal-header border-secondary">
-                    <h5 class="modal-title fw-bold text-white">Select Your Location</h5>
-                </div>
-                <div class="modal-body py-4">
-                    <p class="text-secondary mb-4 text-center">Please select your current branch to load the correct monitoring schedule.</p>
-                    <div class="d-grid gap-3">
-                        <div id="branch-buttons">
-                            <!-- Populated dynamically from config.js -->
+    <!-- Main Launcher -->
+    <main class="flex-grow-1 d-flex align-items-center px-4 py-5">
+        <div class="portal-main mx-auto">
+            <!-- Header -->
+            <header class="mb-4 pb-2">
+                <p class="portal-eyebrow mb-2">Workspace Launcher</p>
+                <h1 class="portal-title mb-2">Pilih Modul Operasional</h1>
+                <p class="text-secondary mb-0" style="max-width: 560px; font-size: 0.94rem;">
+                    Akses monitoring live streaming, kontrol studio MCR, dan pengelolaan data jadwal serta sinkronisasi tracker dalam satu aplikasi.
+                </p>
+            </header>
+
+            <!-- 3 Module Cards -->
+            <div class="row g-4">
+
+                <!-- 1. AI Monitoring ORCA -->
+                <div class="col-lg-4">
+                    <section class="portal-card" aria-labelledby="mod-orca-title">
+                        <div class="d-flex align-items-start justify-content-between mb-3">
+                            <div class="portal-icon-box accent-blue">
+                                <i data-lucide="radio" style="width: 20px; height: 20px;"></i>
+                            </div>
+                            <span class="portal-index">01</span>
                         </div>
-                    </div>
+
+                        <h2 id="mod-orca-title" class="h5 fw-semibold text-white mb-2">AI Monitoring ORCA</h2>
+                        <p class="text-secondary small mb-0" style="line-height: 1.55;">
+                            Pantau sesi host live streaming secara real-time untuk metrik durasi, aktivitas berbicara, dan fokus ke kamera.
+                        </p>
+
+                        <div class="portal-sublinks mt-auto">
+                            <a href="admin.html" class="portal-sublink">
+                                <span>Command Center (Admin)</span>
+                                <i data-lucide="chevron-right" style="width: 15px; height: 15px;"></i>
+                            </a>
+                            <a href="superadmin.html" class="portal-sublink">
+                                <span>Analytics &amp; Export (Superadmin)</span>
+                                <i data-lucide="chevron-right" style="width: 15px; height: 15px;"></i>
+                            </a>
+                        </div>
+
+                        <a href="monitor.html" class="btn btn-primary portal-cta d-flex align-items-center justify-content-between">
+                            <span>Buka AI Monitoring</span>
+                            <i data-lucide="arrow-right" style="width: 16px; height: 16px;"></i>
+                        </a>
+                    </section>
                 </div>
+
+                <!-- 2. MCR (Master Control Room) -->
+                <div class="col-lg-4">
+                    <section class="portal-card" aria-labelledby="mod-mcr-title">
+                        <div class="d-flex align-items-start justify-content-between mb-3">
+                            <div class="portal-icon-box accent-amber">
+                                <i data-lucide="tv" style="width: 20px; height: 20px;"></i>
+                            </div>
+                            <span class="portal-index">02</span>
+                        </div>
+
+                        <h2 id="mod-mcr-title" class="h5 fw-semibold text-white mb-2">MCR</h2>
+                        <p class="text-secondary small mb-0" style="line-height: 1.55;">
+                            Layar Live Departure Schedule (FIDS), panel koordinasi operator studio, dan tampilan monitor host.
+                        </p>
+
+                        <div class="portal-sublinks mt-auto">
+                            <a href="mcr/operator.html" class="portal-sublink">
+                                <span>Operator Command Center</span>
+                                <i data-lucide="chevron-right" style="width: 15px; height: 15px;"></i>
+                            </a>
+                            <a href="mcr/host.html" class="portal-sublink">
+                                <span>Host Studio Panel</span>
+                                <i data-lucide="chevron-right" style="width: 15px; height: 15px;"></i>
+                            </a>
+                        </div>
+
+                        <a href="mcr/" class="btn portal-cta portal-cta-secondary d-flex align-items-center justify-content-between">
+                            <span>Buka Live Schedule</span>
+                            <i data-lucide="arrow-right" style="width: 16px; height: 16px;"></i>
+                        </a>
+                    </section>
+                </div>
+
+                <!-- 3. Management Data -->
+                <div class="col-lg-4">
+                    <section class="portal-card" aria-labelledby="mod-data-title">
+                        <div class="d-flex align-items-start justify-content-between mb-3">
+                            <div class="portal-icon-box accent-emerald">
+                                <i data-lucide="database" style="width: 20px; height: 20px;"></i>
+                            </div>
+                            <span class="portal-index">03</span>
+                        </div>
+
+                        <h2 id="mod-data-title" class="h5 fw-semibold text-white mb-2">Management Data</h2>
+                        <p class="text-secondary small mb-0" style="line-height: 1.55;">
+                            Upload jadwal live streaming (sinkron 2 arah ORCA &amp; MCR) serta sinkronisasi metrik ke Google Sheets Tracker.
+                        </p>
+
+                        <div class="portal-sublinks mt-auto">
+                            <a href="data-management.html?tab=schedule" class="portal-sublink">
+                                <span>Upload Schedule</span>
+                                <i data-lucide="chevron-right" style="width: 15px; height: 15px;"></i>
+                            </a>
+                            <a href="data-management.html?tab=sheets-sync" class="portal-sublink">
+                                <span>ORCA Sheet Tracker Sync</span>
+                                <i data-lucide="chevron-right" style="width: 15px; height: 15px;"></i>
+                            </a>
+                        </div>
+
+                        <a href="data-management.html" class="btn portal-cta portal-cta-secondary d-flex align-items-center justify-content-between">
+                            <span>Buka Management Data</span>
+                            <i data-lucide="arrow-right" style="width: 16px; height: 16px;"></i>
+                        </a>
+                    </section>
+                </div>
+
             </div>
         </div>
-    </div>
+    </main>
 
-    <!-- End Session Modal -->
-    <div class="modal fade" id="endSessionModal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content bg-dark border-secondary">
-                <div class="modal-header border-secondary">
-                    <h5 class="modal-title fw-bold text-success d-flex align-items-center gap-2">
-                        <i data-lucide="check-circle"></i> Sesi Selesai
-                    </h5>
-                </div>
-                <div class="modal-body py-4 text-center">
-                    <p class="text-white mb-2 fs-5" id="endSessionMessage">Sesi telah diakhiri dan data berhasil disimpan.</p>
-                    <p class="small text-secondary mb-0">Sistem kembali dalam posisi Standby.</p>
-                </div>
-                <div class="modal-footer border-secondary">
-                    <button type="button" class="btn btn-primary w-100 fw-bold" data-bs-dismiss="modal">Oke, Mengerti</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Firebase App (Module) -->
-    <footer class="text-center py-3 mt-auto" style="border-top: 1px solid var(--theme-border); background-color: var(--theme-bg);">
-        <small class="text-secondary">&copy; 2026 ORCA Operator. Developed by Jaksa Setia Alam</small>
+    <!-- Footer -->
+    <footer class="text-center py-3 px-4 mt-auto" style="border-top: 1px solid var(--theme-border);">
+        <small class="text-secondary">&copy; 2026 ORBIZ Operational Suite · ORCA &amp; MCR</small>
     </footer>
 
-    <!-- Bootstrap Bundle JS -->
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" integrity="sha384-C6RzsynM9kWDrMNeT87bh95OGNyZPhcTNXj1NW7RuBCsyN/o0jlpcV8Qyq46cDfL" crossorigin="anonymous"></script>
-    <script>try { lucide.createIcons(); } catch(e) { console.warn(e); }</script>
-    <!-- Application Scripts -->
-    <script type="module" src="assets/js/app.js?v=9"></script>
+    <script>
+        try { lucide.createIcons(); } catch (e) { console.warn(e); }
+
+        // Disable Back button on portal root if tab has no prior history
+        const portalBackBtn = document.getElementById('portal-back-btn');
+        if (portalBackBtn && window.history.length <= 1) {
+            portalBackBtn.disabled = true;
+            portalBackBtn.style.opacity = '0.45';
+            portalBackBtn.title = 'Belum ada halaman sebelumnya';
+        }
+
+        // Live local clock
+        const clockEl = document.getElementById('portal-clock');
+        function updatePortalClock() {
+            if (!clockEl) return;
+            const now = new Date();
+            const datePart = now.toLocaleDateString('id-ID', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+            });
+            const timePart = now.toLocaleTimeString('id-ID', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: false,
+            });
+            clockEl.textContent = `${datePart} · ${timePart}`;
+        }
+        updatePortalClock();
+        setInterval(updatePortalClock, 1000);
+
+        // Reflect current sessionStorage login state (no database write)
+        try {
+            const auth = JSON.parse(sessionStorage.getItem('orca_auth') || 'null');
+            if (auth && auth.username) {
+                document.getElementById('portal-username').textContent = auth.username;
+                document.getElementById('portal-auth-info').classList.remove('d-none');
+                document.getElementById('portal-login-btn').classList.add('d-none');
+                const logoutBtn = document.getElementById('portal-logout-btn');
+                logoutBtn.classList.remove('d-none');
+                logoutBtn.addEventListener('click', () => {
+                    sessionStorage.removeItem('orca_auth');
+                    window.location.reload();
+                });
+            }
+        } catch {
+            // ignore storage errors
+        }
+    </script>
 </body>
 </html>

@@ -15,6 +15,7 @@ import * as Session from './modules/session.js';
 import { drawOverlay } from './modules/canvas-overlay.js?v=2';
 import { workerRequestAnimationFrame, workerCancelAnimationFrame, workerSetInterval, workerClearInterval } from './modules/worker-timer.js';
 import { getSchedule, getStudioStatuses, subscribeToOwnStudioStatus, saveSessionLog, setStudioStatus, listenToGlobalCommands, listenToScheduleSignal } from './modules/firebase-db.js';
+import { autoSyncSingleLog, saveLocalLogSyncStatus } from './modules/sheets-sync-client.js';
 import { BRANCHES } from './modules/config.js';
 
 // ============================================
@@ -156,7 +157,14 @@ async function initialize() {
             if (backupSession) {
                 try {
                     const logData = JSON.parse(backupSession);
-                    saveSessionLog(logData).catch(console.error);
+                    saveSessionLog(logData)
+                        .then((savedDocId) => {
+                            if (!savedDocId) return;
+                            return autoSyncSingleLog({ id: savedDocId, ...logData }).then((res) => {
+                                if (res && !res.skipped) saveLocalLogSyncStatus(savedDocId, res);
+                            });
+                        })
+                        .catch(console.error);
                     localStorage.removeItem('orca_backup_session');
                     console.log("[Auto-Save] Successfully uploaded disrupted session log.");
                 } catch (e) {
@@ -970,9 +978,21 @@ btnStop.addEventListener('click', async () => {
     };
 
     try {
-        await saveSessionLog(logData);
+        const savedDocId = await saveSessionLog(logData);
         // Clear backups only if saved successfully
         localStorage.removeItem('orca_backup_session');
+
+        // Background auto-sync to Google Sheets / Sheet Tracker (non-blocking, local status only)
+        if (savedDocId) {
+            autoSyncSingleLog({ id: savedDocId, ...logData })
+                .then((res) => {
+                    if (!res || res.skipped) return;
+                    saveLocalLogSyncStatus(savedDocId, res);
+                })
+                .catch((syncErr) => {
+                    console.warn("[Auto-Sync Sheets] Background sync error:", syncErr);
+                });
+        }
     } catch (e) {
         console.error("Stop Session Save Error:", e);
         showUIError("Warning: Could not save session log to cloud.\nError: " + e.message + "\n\nData has been saved locally.");

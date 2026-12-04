@@ -7,12 +7,13 @@
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
 import { 
-    getFirestore, collection, doc, setDoc, getDocs, 
+    getFirestore, collection, doc, setDoc, updateDoc, getDocs, 
     addDoc, deleteDoc, query, where, orderBy, onSnapshot, limit
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { 
     getDatabase, ref, update, onValue, get, onDisconnect 
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+import { planNonDestructiveUpsert } from "./mcr-schedule-mapper.js";
 
 // ==========================================
 // ⚠️ FIREBASE CONFIGURATION (USER MUST FILL)
@@ -173,6 +174,132 @@ export async function uploadSchedule(scheduleArray, branch, organization) {
     ]);
 }
 
+/**
+ * Non-destructive smart upsert for schedules (used by MCR -> ORCA auto-sync).
+ * Adds new docs and updates matching mcrId/slot docs WITHOUT deleting other existing ORCA records.
+ */
+export async function upsertSchedules(scheduleArray, branch, organization) {
+    if (!branch || !organization) {
+        throw new Error("Branch and Organization are required to sync schedules.");
+    }
+    if (!Array.isArray(scheduleArray) || scheduleArray.length === 0) {
+        return { added: 0, updated: 0, unchanged: 0, preservedExisting: 0, total: 0 };
+    }
+
+    const timeoutMs = 30000;
+    const syncTask = async () => {
+        const q = query(
+            collection(db, "schedules"),
+            where("branch", "==", branch),
+            where("organization", "==", organization)
+        );
+        const snapshot = await getDocs(q);
+        const existingDocs = snapshot.docs.map(d => ({
+            id: d.id,
+            ref: d.ref,
+            data: d.data()
+        }));
+
+        const nowIso = new Date().toISOString();
+        const normalizedIncoming = scheduleArray.map(item => ({
+            ...item,
+            branch,
+            organization,
+            syncedAt: nowIso
+        }));
+
+        const plan = planNonDestructiveUpsert(existingDocs, normalizedIncoming);
+        const allOps = [
+            ...plan.toUpdate.map(({ existing, data }) => () => setDoc(existing.ref, data, { merge: true })),
+            ...plan.toAdd.map(data => () => addDoc(collection(db, "schedules"), data))
+        ];
+
+        const BATCH_SIZE = 20;
+        for (let i = 0; i < allOps.length; i += BATCH_SIZE) {
+            const batchFns = allOps.slice(i, i + BATCH_SIZE);
+            await Promise.all(batchFns.map(fn => fn()));
+        }
+
+        if (plan.toAdd.length > 0 || plan.toUpdate.length > 0) {
+            await triggerScheduleSignal(branch);
+        }
+
+        return {
+            added: plan.toAdd.length,
+            updated: plan.toUpdate.length,
+            unchanged: plan.unchanged,
+            preservedExisting: plan.preservedExisting,
+            total: normalizedIncoming.length
+        };
+    };
+
+    return await Promise.race([
+        syncTask(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error(
+            `ORCA sync timed out after ${timeoutMs / 1000}s.`
+        )), timeoutMs))
+    ]);
+}
+
+/**
+ * Safely deletes a single MCR-originated schedule doc in ORCA Firestore (matched by mcrId).
+ * Never touches schedules that were created directly inside ORCA Master Control.
+ */
+export async function deleteMcrSyncedSchedule(mcrId, branch = null, organization = null) {
+    if (mcrId === undefined || mcrId === null || String(mcrId).trim() === '') {
+        return { deleted: 0 };
+    }
+    const q = query(
+        collection(db, "schedules"),
+        where("mcrId", "==", String(mcrId))
+    );
+    const snapshot = await getDocs(q);
+    const matching = snapshot.docs.filter(d => {
+        const data = d.data();
+        if (data.source !== 'mcr') return false;
+        if (branch && data.branch !== branch) return false;
+        if (organization && data.organization !== organization) return false;
+        return true;
+    });
+
+    if (matching.length === 0) return { deleted: 0 };
+
+    const affectedBranches = new Set();
+    await Promise.all(matching.map(d => {
+        if (d.data().branch) affectedBranches.add(d.data().branch);
+        return deleteDoc(d.ref);
+    }));
+
+    for (const b of affectedBranches) {
+        await triggerScheduleSignal(b);
+    }
+
+    return { deleted: matching.length };
+}
+
+/**
+ * Safely clears ONLY MCR-originated schedules for a specific (branch, organization).
+ * Preserves all native ORCA Master Control schedules untouched.
+ */
+export async function clearMcrSyncedSchedules(branch, organization) {
+    if (!branch || !organization) return { deleted: 0 };
+    const q = query(
+        collection(db, "schedules"),
+        where("branch", "==", branch),
+        where("organization", "==", organization)
+    );
+    const snapshot = await getDocs(q);
+    const mcrOnly = snapshot.docs.filter(d => d.data()?.source === 'mcr');
+    if (mcrOnly.length === 0) return { deleted: 0 };
+
+    const BATCH_SIZE = 20;
+    for (let i = 0; i < mcrOnly.length; i += BATCH_SIZE) {
+        await Promise.all(mcrOnly.slice(i, i + BATCH_SIZE).map(d => deleteDoc(d.ref)));
+    }
+    await triggerScheduleSignal(branch);
+    return { deleted: mcrOnly.length };
+}
+
 export async function getSchedule(branch = null, organization = null) {
     let q = collection(db, "schedules");
     if (branch) {
@@ -200,7 +327,22 @@ export function listenToSchedule(callback) {
 
 export async function saveSessionLog(logData) {
     logData.timestamp = new Date().toISOString();
-    await addDoc(collection(db, "sessions"), logData);
+    const docRef = await addDoc(collection(db, "sessions"), logData);
+    return docRef.id;
+}
+
+export async function updateSessionSyncStatus(docId, syncMeta) {
+    if (!docId) return;
+    const docRef = doc(db, "sessions", docId);
+    await updateDoc(docRef, {
+        sheets_sync_status: syncMeta.status || 'pending',
+        sheets_session_id: syncMeta.sessionId || null,
+        sheets_platforms: Array.isArray(syncMeta.platforms) ? syncMeta.platforms : [],
+        sheets_match_type: syncMeta.matchType || null,
+        sheets_sync_message: syncMeta.message || '',
+        sheets_synced_at: syncMeta.status === 'synced' ? new Date().toISOString() : null,
+        sheets_sync_updated_at: new Date().toISOString(),
+    });
 }
 
 export async function getAllSessionLogs(startDate = null, endDate = null) {

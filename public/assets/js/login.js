@@ -54,13 +54,40 @@ loginForm.addEventListener('submit', async (e) => {
         };
         sessionStorage.setItem('orca_auth', JSON.stringify(sessionData));
         
+        // Safe relative redirect when ?next=... is provided
+        const ALLOWED_NEXT_PAGES = new Set([
+            'index.html',
+            'monitor.html',
+            'admin.html',
+            'superadmin.html',
+            'sheets-sync.html',
+            'data-management.html',
+        ]);
+        const nextParam = new URLSearchParams(window.location.search).get('next');
+        if (nextParam && !nextParam.includes('://') && !nextParam.startsWith('//')) {
+            const baseFile = nextParam.split(/[?#]/)[0].replace(/^\/+/, '');
+            if (ALLOWED_NEXT_PAGES.has(baseFile)) {
+                const isAdminOrAbove = res.user.role === 'admin' || res.user.role === 'superadmin';
+                const canVisit =
+                    baseFile === 'index.html' ||
+                    baseFile === 'monitor.html' ||
+                    (baseFile === 'admin.html' && isAdminOrAbove) ||
+                    (baseFile === 'data-management.html' && isAdminOrAbove) ||
+                    ((baseFile === 'superadmin.html' || baseFile === 'sheets-sync.html') && res.user.role === 'superadmin');
+                if (canVisit) {
+                    window.location.href = nextParam.replace(/^\/+/, '');
+                    return;
+                }
+            }
+        }
+
         // Redirect based on role
         if (res.user.role === 'superadmin') {
             window.location.href = 'superadmin.html';
         } else if (res.user.role === 'admin') {
             window.location.href = 'admin.html';
         } else {
-            window.location.href = 'index.html';
+            window.location.href = 'monitor.html';
         }
     } else {
         errorMsg.textContent = res.error || "Invalid credentials.";

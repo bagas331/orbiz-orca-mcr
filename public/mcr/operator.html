@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Orbiz Operator Center - V7.0 DYNAMIC CORE</title>
+    <link rel="icon" type="image/png" href="assets/img/logo.png">
+    <link rel="manifest" href="manifest-operator.json">
+    
+    <!-- External Libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-database-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-auth-compat.js"></script>
+
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="assets/css/global.css">
+    <link rel="stylesheet" href="assets/css/operator.css">
+    <script src="../assets/js/nav-back.js"></script>
+</head>
+<body>
+<div class="scanlines"></div>
+
+<!-- WATERMARK EKSKLUSIF (TENGAH & LOWKEY) -->
+    <div style="position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); font-family: 'Inter', sans-serif; font-size: 9px; color: #475569; z-index: 60; pointer-events: none; letter-spacing: 2px; text-align: center; line-height: 1.5; opacity: 0.8;">
+        ORBIZ MCR SYSTEM V7.0 © 2026<br>
+        ARCHITECTED BY <b style="color: #64748b;">S. HASBI HAZLI RAIHAN</b> (haz;labs)
+    </div>
+
+<div id="startOverlay" class="overlay-fullscreen">
+    <div id="boot-text" class="boot-text"></div>
+    <div id="auth-panel" class="auth-panel">
+        <h2>SECURITY CHECK</h2>
+        <input type="password" id="pinInput" maxlength="6" placeholder="ENTER PIN" autocomplete="off" onkeydown="if(event.key==='Enter') loginFull()">
+        <div class="auth-btn-group">
+            <button class="auth-btn" onclick="loginFull()">UNLOCK SYS</button>
+            <button class="auth-btn auth-guest" onclick="loginGuest()">VIEW ONLY</button>
+        </div>
+        <div id="pinError" class="pin-error">ERROR: INVALID KERNEL PIN!</div>
+        <button type="button" class="auth-btn auth-guest" onclick="orbizGoBack('../index.html')" style="margin-top: 10px; width: 100%; font-size: 13px;">← BACK</button>
+    </div>
+</div>
+
+<header>
+    <h1>ORBIZ_COMMAND_CENTER <span id="modeIndicator" class="mode-indicator">READ-ONLY MODE</span></h1>
+    <div class="header-right">
+        <div>
+            <div class="clock" id="clock">00:00:00</div>
+            <div class="date-display" id="dateDisplay">WAITING SYNC...</div>
+        </div>
+        <button type="button" class="btn-settings" onclick="orbizGoBack('../index.html')" title="Kembali ke halaman sebelumnya" style="display:inline-flex;align-items:center;justify-content:center;font-size:12px;padding:0 10px;width:auto;">← Back</button>
+        <a href="../index.html" class="btn-settings" title="Portal Utama ORBIZ" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;font-size:12px;padding:0 10px;width:auto;">Portal</a>
+        <a href="index.html" class="btn-settings" title="Live Departure Schedule (MCR)" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;font-size:12px;padding:0 10px;width:auto;">FIDS</a>
+        <a href="../data-management.html" class="btn-settings" title="Management Data (Upload Schedule & Sheet Sync)" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;font-size:12px;padding:0 10px;width:auto;">Data</a>
+        <button class="btn-settings" id="btnStudioManager" onclick="openStudioManager()" title="Studio Manager">🏢</button>
+        <button class="btn-settings" id="btnSettings" onclick="openSettings()" title="System Configuration">⚙️</button>
+    </div>
+</header>
+
+<div class="grid-container" id="gridContainer"></div>
+
+<!-- CHAT MODAL -->
+<div class="modal-overlay" id="chatModal">
+    <div class="modal-box chat-box">
+        <h2 class="chat-header"><span><span id="chatStudioTitle"></span>_COMMS</span><span class="chat-subtitle">DIRECT_LINK</span></h2>
+        <div id="chatHistory" class="chat-history custom-scrollbar"></div>
+        <div class="preset-btns">
+             <button onclick="document.getElementById('chatInput').value='CEK SAMPLE PRODUK!'">Cek Sample</button>
+             <button onclick="document.getElementById('chatInput').value='SUARA BOCOR, MUTE!'">Mute Mic</button>
+             <button onclick="document.getElementById('chatInput').value='MAJU DIKIT (OUT OF FRAME)'">Maju Frame</button>
+             <button onclick="document.getElementById('chatInput').value='BREAK DULU 5 MENIT'">Break</button>
+             <button onclick="document.getElementById('chatInput').value='BACA KOMEN!'" class="btn-danger-preset">Baca Komen</button>
+        </div>
+        <input type="text" id="chatInput" placeholder="Type message..." autocomplete="off" onkeydown="if(event.key==='Enter') sendChatMessage()">
+        <div class="flex-gap">
+            <button onclick="closeChatModal()" class="btn-cancel">CANCEL</button>
+            <button onclick="sendChatMessage()" id="btnSendChat" class="btn-transmit">TRANSMIT >></button>
+        </div>
+    </div>
+</div>
+
+<!-- STUDIO MANAGER MODAL -->
+<div class="modal-overlay" id="studioManagerModal">
+    <div class="modal-box" style="width: 700px;">
+        <h2>🏢 STUDIO REGISTRY MANAGER</h2>
+        <div class="manager-layout">
+            <div class="add-studio-form">
+                <label>Node ID (Contoh: Studio 12)</label><input type="text" id="newStdId" placeholder="Studio 12">
+                <label>FIDS ID (Contoh: STD-12)</label><input type="text" id="newStdFids" placeholder="STD-12">
+                <label>Display Name (Contoh: 12)</label><input type="text" id="newStdName" placeholder="12">
+                <label>Grup Tag</label>
+                <select id="newStdGroup">
+                    <option value="ORCA">ORCA</option>
+                    <option value="RECKITT">RECKITT</option>
+                    <option value="CUSTOM">CUSTOM</option>
+                </select>
+                <button onclick="addNewStudio()" class="btn-save" style="margin-top: 15px;">+ TAMBAH STUDIO</button>
+            </div>
+            <div class="studio-list custom-scrollbar" id="studioListContainer"></div>
+        </div>
+        <button onclick="document.getElementById('studioManagerModal').style.display='none'" class="btn-cancel" style="width: 100%; margin-top: 15px;">TUTUP</button>
+    </div>
+</div>
+
+<!-- ANALYTICS PANEL -->
+<div class="analytics-panel">
+    <div class="filter-bar">
+        <span class="filter-label">FILTER:</span>
+        <select id="filterGroup" onchange="applyFilters()"><option value="all">ALL_MANAGEMENT</option></select>
+        <select id="filterStudio" onchange="applyFilters()"><option value="all">ALL_STUDIOS</option></select>
+        <select id="filterHost" onchange="applyFilters()"><option value="all">ALL_HOSTS</option></select>
+        <select id="filterType" onchange="applyFilters()">
+            <option value="all">ALL_ERRORS</option><option value="MIC SILENCE">MIC_SILENCE</option>
+            <option value="MANUAL">MANUAL_HELP</option><option value="BACKUP">BACKUP_TIMER</option>
+        </select>
+        <div class="filter-actions">
+            <button id="btnClearLogs" onclick="clearAllLogs()" class="btn-clear-logs">CLEAR_LOGS</button>
+            <button onclick="exportToExcel()" class="btn-download-logs">DOWNLOAD_LOGS (.XLSX)</button>
+        </div>
+    </div>
+    <div class="log-content custom-scrollbar" id="logContent"></div>
+</div>
+
+<!-- SETTINGS MODAL -->
+<div class="modal-overlay" id="settingsModal">
+    <div class="modal-box">
+        <h2>⚙️ SYSTEM CONFIGURATION</h2>
+        <div class="setting-group outline-cyan"><label class="checkbox-label text-accent"><input type="checkbox" id="setHideIdle"> Sembunyikan Studio IDLE</label><span class="setting-desc">Hanya tampilkan Studio Live.</span></div>
+        <div class="setting-group outline-cyan"><label class="text-accent">▶ GLOBAL SMART CONFIG:</label><div class="margin-y"><span class="setting-desc">SILENCE DURATION (SEC):</span><input type="number" id="setSilenceDur" min="5" max="60"></div><div><span class="setting-desc">MAX HELP PER SESSION:</span><input type="number" id="setMaxHelp" min="1" max="100"></div></div>
+        <div class="setting-group outline-orange"><label class="text-orange">▶ FORCE IDLE (BATAL LIVE):</label><div id="forceIdleContainer" class="force-idle-grid custom-scrollbar"></div></div>
+        <div class="setting-group"><label>ALARM SOUND (MIC SILENCE):</label><select id="setSoundMic" onchange="handleSoundSelect('mic')"><option value="https://assets.mixkit.co/active_storage/sfx/951/951-preview.mp3">Digital Sirens</option><option value="https://assets.mixkit.co/active_storage/sfx/995/995-preview.mp3">Submarine Sonar</option><option value="saved_custom_mic" id="optCustomMic" style="display:none; color: var(--theme-accent);">🎵 Custom Audio</option><option value="upload_mic">📁 Upload Audio Baru...</option></select><input type="file" id="uploadMic" accept="audio/*" style="display:none;" onchange="handleFileUpload(event, 'mic')"></div>
+        <div class="setting-group"><label>ALARM SOUND (MANUAL HELP):</label><select id="setSoundManual" onchange="handleSoundSelect('manual')"><option value="https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3">Retro Arcade</option><option value="https://assets.mixkit.co/active_storage/sfx/951/951-preview.mp3">Digital Sirens</option><option value="saved_custom_manual" id="optCustomManual" style="display:none; color: var(--theme-accent);">🎵 Custom Audio</option><option value="upload_manual">📁 Upload Audio Baru...</option></select><input type="file" id="uploadManual" accept="audio/*" style="display:none;" onchange="handleFileUpload(event, 'manual')"></div>
+        <div class="setting-group"><label>ALARM VOLUME: <span id="volVal">100%</span></label><input type="range" id="setVolume" min="0" max="1" step="0.1" value="1" oninput="updateVolLabel()"></div>
+        <div class="setting-group"><label class="checkbox-label"><input type="checkbox" id="setNotify"> Enable Desktop Notification</label></div>
+        <button class="btn-save" onclick="saveSettings()">SAVE & APPLY</button>
+    </div>
+</div>
+
+<audio id="alertSoundMic" loop><source id="audioSourceMic" src="https://assets.mixkit.co/active_storage/sfx/951/951-preview.mp3" type="audio/mpeg"></audio>
+<audio id="alertSoundManual" loop><source id="audioSourceManual" src="https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3" type="audio/mpeg"></audio>
+
+<!-- Scripts -->
+<script src="assets/js/firebase-auth.js"></script>
+<script src="assets/js/operator.js"></script>
+</body>
+</html>

@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Orbiz Host Panel</title>
+    <link rel="icon" type="image/png" href="assets/img/logo.png">
+    <link rel="manifest" href="manifest-host.json">
+    
+    <!-- External Libraries -->
+    <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-database-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-auth-compat.js"></script>
+
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="assets/css/global.css">
+    <link rel="stylesheet" href="assets/css/host.css">
+    <script src="../assets/js/nav-back.js"></script>
+</head>
+<body>
+    
+    <div id="drag-bar">
+        <div style="display:flex;align-items:center;gap:8px;">
+            <button type="button" class="control-btn" onclick="orbizGoBack('../index.html')" title="Kembali ke halaman sebelumnya" style="-webkit-app-region:no-drag;padding:0 8px;width:auto;font-size:11px;font-weight:bold;">← BACK</button>
+            <span id="drag-title">:: ORBIZ OVERLAY ::</span>
+        </div>
+        <div class="window-controls">
+            <button class="control-btn" id="btn-settings" onclick="toggleSettings()" title="Settings">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+            </button>
+            <button class="control-btn" id="min-btn" onclick="if(typeof require !== 'undefined'){ require('electron').ipcRenderer.send('minimize-app'); }" title="Minimize" style="font-weight: bold; font-size: 14px; margin-bottom: 5px;">_</button>
+            <button id="close-btn" onclick="if(typeof require !== 'undefined'){ require('electron').ipcRenderer.send('close-app'); } else { window.close(); }" title="Close">X</button>
+        </div>
+    </div>
+
+    <div id="settingsPanel">
+        <label>HUD Transparency</label>
+        <input type="range" id="opacitySlider" min="20" max="100" value="95" oninput="changeOpacity(this.value)">
+        <hr style="border: 0; border-top: 1px solid var(--color-cyan); width: 100%; margin: 10px 0;">
+        <button onclick="resetRegisteredStudio()" style="background: var(--color-red); color: white; border: none; padding: 6px; font-family: 'VT323'; font-size: 16px; cursor: pointer; border-radius: 4px; font-weight: bold; width: 100%;">[!] RESET STUDIO LOCK</button>
+    </div>
+
+    <div class="scanlines"></div>
+    <div id="audioLevelDebug">MIC LVL: 0</div>
+
+    <!-- WATERMARK EKSKLUSIF HOST -->
+    <div style="position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); font-family: 'Inter', sans-serif; font-size: 9px; color: #475569; z-index: 60; pointer-events: none; letter-spacing: 2px; text-align: center; line-height: 1.5; opacity: 0.8;">
+        ORBIZ MCR SYSTEM V7.0 © 2026<br>
+        ARCHITECTED BY <b style="color: #64748b;">S. HASBI HAZLI RAIHAN</b> (haz;labs)
+    </div>
+
+    
+    <button type="button" id="pipBtn" title="Detach to Widget Mode">↗</button>
+
+    <div id="threatOverlay">
+        <h1 class="threat-title">⚠️ SYSTEM OVERRIDE DETECTED ⚠️</h1>
+        <p class="threat-desc">SHUTTING DOWN THIS KERNEL WILL DISCONNECT STUDIO AUDIO TRANSDUCERS AND TERMINATE THE LIVE STREAM CONNECTION!</p>
+        <p class="threat-footer">> RETURN CURSOR TO WORKSPACE TO ABORT <</p>
+    </div>
+
+    <div id="setup-header" style="display: flex; flex-direction: column; align-items: center; position: absolute; top: 60px; z-index: 50; width: 100%; padding: 0 20px; box-sizing: border-box;">
+        <div class="instruction-text" id="topText">SYSTEM INITIALIZATION</div>
+        <!-- Dropdown akan diisi otomatis oleh JavaScript dari Database -->
+        <select id="studioID"><option value="">Menyambungkan ke Registry...</option></select>
+    </div>
+
+    <div id="hardwareContainer">
+        <select id="micID"><option value="">Detecting Audio Input...</option></select>
+    </div>
+
+    <div id="widget-ui" style="display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 100%; z-index: 10; margin-top: 20px;">
+        <div class="button-container">
+            <button type="button" id="mainBtn" class="help-button state-initial">CONNECT</button>
+        </div>
+        <div class="status-container"><div id="statusMsg">SYSTEM OFFLINE</div></div>
+        <canvas id="waveform"></canvas>
+    </div>
+
+    <!-- Scripts -->
+    <script src="assets/js/firebase-auth.js"></script>
+    <script src="assets/js/host.js"></script>
+</body>
+</html>

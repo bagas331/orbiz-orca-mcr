@@ -1,0 +1,932 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live LIDS - VIEWER & ADMIN</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=VT323&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    
+    <!-- External Libraries -->
+    <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-database-compat.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <!-- Tesseract OCR Library -->
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+    <style>
+        /* === LIDS VIEWER STYLES === */
+        :root { --theme-bg: #111111; --theme-text: #fca5a5; --theme-accent: #fbbf24; --marquee-speed: 25s; --color-slate-retro: #334155; --color-red-retro: #ef4444; --color-orange-retro: #f97316; --color-purple-retro: #c084fc; --color-cyan-retro: #22d3ee; --color-green-retro: #4ade80; }
+        body.dashboard-mode { font-family: 'VT323', monospace; background-color: var(--theme-bg); color: var(--theme-text); overflow: hidden; transition: background-color 0.5s, color 0.5s; }
+        
+        .dashboard-mode .glow-text { text-shadow: 0 0 10px var(--theme-accent), 0 0 20px rgba(255, 255, 255, 0.4); }
+        .dashboard-mode .board-container { background: rgba(15, 23, 42, 0.8); border: 4px solid var(--color-slate-retro); box-shadow: 0 0 20px rgba(0,0,0,0.8); }
+        .dashboard-mode .scanlines { background: linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0) 50%, rgba(0,0,0,0.1) 50%, rgba(0,0,0,0.1)); background-size: 100% 4px; position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+        .custom-scrollbar::-webkit-scrollbar { width: 8px; height: 8px; } .custom-scrollbar::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.5); border-radius: 4px; } .custom-scrollbar::-webkit-scrollbar-thumb { background: var(--theme-accent); border-radius: 4px; }
+        @keyframes marquee-scroll { 0% { transform: translate(0, 0); } 100% { transform: translate(-100%, 0); } }
+        .marquee-container { overflow: hidden; white-space: nowrap; width: 100%; position: relative; } .marquee-content { display: inline-block; padding-left: 100%; animation: marquee-scroll var(--marquee-speed) linear infinite; }
+        @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } } @keyframes alert-blink { 0% { color: var(--color-red-retro); text-shadow: 0 0 10px red; } 50% { color: #7f1d1d; text-shadow: none; } 100% { color: var(--color-red-retro); text-shadow: 0 0 10px red; } } @keyframes end-blink { 0% { color: var(--color-purple-retro); text-shadow: 0 0 10px #a855f7; } 50% { color: #581c87; text-shadow: none; } 100% { color: var(--color-purple-retro); text-shadow: 0 0 10px #a855f7; } }
+        .status-live { animation: alert-blink 1s infinite; font-weight: bold; } .status-waiting { color: var(--theme-accent); } .status-finished { color: #94a3b8; } .status-prep { color: var(--theme-accent); animation: blink 2s infinite; } .status-delayed { color: var(--color-orange-retro); animation: blink 1s infinite; } .status-early { color: var(--color-green-retro); animation: blink 1s infinite; } .status-ending { color: var(--color-purple-retro); animation: end-blink 0.8s infinite; font-weight: bold; } .status-hold { color: var(--color-cyan-retro); animation: blink 1.5s infinite; letter-spacing: 2px; } .status-cancelled { color: var(--color-red-retro); text-decoration: line-through; opacity: 0.7; }
+        .dashboard-mode th { text-transform: uppercase; letter-spacing: 2px; border-bottom: 2px solid var(--color-slate-retro); color: #64748b; position: sticky; top: 0; background-color: rgba(15, 23, 42, 1); z-index: 10; } .dashboard-mode td { padding: 0.5rem 0; border-bottom: 1px solid #1e293b; font-size: 1.5rem; white-space: nowrap; vertical-align: middle; }
+        .ds-tab-btn { background: rgba(15,23,42,0.6); color: #64748b; border: 2px solid transparent; transition: all 0.3s; cursor: pointer; } .ds-tab-btn.active { background: rgba(15,23,42,0.9); color: var(--theme-accent); border-color: var(--theme-accent); font-weight: bold; }
+        
+        .badge-shopee { background: #ee4d2d; color: white; border: 1px solid #c24129; } 
+        .badge-tiktok { background: #000000; color: white; border: 1px solid #333; text-shadow: -1.5px -1.5px 0 #00f2fe, 1.5px 1.5px 0 #fe0979; letter-spacing: 1px; } 
+        .badge-shopee-tiktok { background: #000000; color: #c084fc; border: 1px solid #9333ea; } 
+        .badge-general { background: #475569; color: #cbd5e1; border: 1px solid #334155; }
+        
+        #boot-loader { position: fixed; inset: 0; background: #000; z-index: 9999; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 40px; transition: opacity 0.5s ease-out; }
+        #boot-text { font-family: 'VT323', monospace; color: var(--color-cyan-retro); font-size: 24px; line-height: 1.4; width: 100%; max-width: 700px; }
+        
+        /* === ADMIN PANEL OVERLAY STYLES === */
+        #admin-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.95); z-index: 9000; display: none; overflow-y: auto; font-family: 'Inter', sans-serif; color: #e2e8f0; }
+        #admin-overlay .admin-card { background-color: #1e293b; border: 1px solid #334155; }
+        #admin-overlay input:not([type="file"]):not([type="range"]), #admin-overlay select, #admin-overlay textarea { background-color: #0f172a; border: 1px solid #475569; color: white; }
+        #admin-overlay input:focus, #admin-overlay select:focus, #admin-overlay textarea:focus { border-color: #3b82f6; outline: none; }
+        #admin-overlay th { background-color: #1e293b; color: #94a3b8; font-weight: 600; text-transform: uppercase; font-size: 0.75rem; }
+        #admin-overlay td { border-top: 1px solid #334155; }
+        
+        .tab-btn { padding: 10px 20px; font-weight: bold; cursor: pointer; border-bottom: 3px solid transparent; transition: 0.3s; color: #94a3b8; display: flex; align-items: center; gap: 8px; }
+        .tab-btn:hover { color: #fff; }
+        .tab-btn.active { color: #38bdf8; border-bottom-color: #38bdf8; }
+        .tab-btn .badge-count { transition: 0.3s; }
+        .tab-btn.active .badge-count { background: #38bdf8; color: #000; border-color: #38bdf8; }
+        .tab-content { display: none !important; }
+        .tab-content.active { display: flex !important; flex-direction: column; }
+
+        /* AUTH MODAL STYLES */
+        .auth-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.9); z-index: 9500; display: none; justify-content: center; align-items: center; }
+        .auth-box { background: rgba(15,23,42,0.9); border: 1px solid #334155; padding: 30px; border-radius: 8px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        .auth-box h2 { font-family: 'VT323', monospace; color: var(--theme-accent); font-size: 32px; margin-bottom: 15px; }
+        .auth-box input { background: #000; border: 2px solid var(--color-cyan-retro); color: var(--color-cyan-retro); font-family: 'VT323', monospace; font-size: 24px; text-align: center; padding: 10px; width: 100%; outline: none; border-radius: 4px; letter-spacing: 5px; }
+        .auth-box button { background: var(--theme-accent); color: #000; border: none; font-family: 'VT323', monospace; font-size: 20px; font-weight: bold; padding: 10px; width: 100%; margin-top: 15px; cursor: pointer; border-radius: 4px; }
+    </style>
+    <script src="../assets/js/nav-back.js"></script>
+</head>
+<body class="dashboard-mode h-[100dvh] w-full relative">
+
+    <!-- LIDS VIEWER MAIN UI -->
+    <div id="boot-loader">
+        <div class="scanlines"></div>
+        <div id="boot-text"></div>
+    </div>
+
+    <!-- WATERMARK EKSKLUSIF (TENGAH & LOWKEY) -->
+    <div style="position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); font-family: 'Inter', sans-serif; font-size: 9px; color: #475569; z-index: 60; pointer-events: none; letter-spacing: 2px; text-align: center; line-height: 1.5; opacity: 0.8;">
+        ORBIZ MCR SYSTEM V7.0 © 2026<br>
+        ARCHITECTED BY <b style="color: #64748b;">S. HASBI HAZLI RAIHAN</b> (haz;labs)
+    </div>
+
+    <div id="dashboard-view" class="h-[100dvh] w-full flex flex-col p-2 relative overflow-hidden">
+        <div class="scanlines"></div>
+        <div class="board-container w-full h-full p-3 md:p-4 pb-0 relative z-0 rounded-lg flex flex-col">
+            <div class="flex flex-col md:flex-row justify-between items-start md:items-end mb-2 border-b-4 border-slate-700 pb-2 flex-none mt-2 gap-4 md:gap-0">
+                <div class="flex items-start gap-4 md:gap-6 w-full md:w-auto">
+                    <div id="logo-container" class="hidden"><img id="app-logo" src="" alt="Logo" class="h-16 md:h-24 w-auto object-contain drop-shadow-md"></div>
+                    <div class="flex flex-col gap-1 md:gap-2">
+                        <div><h1 id="lbl-main-title" class="text-3xl md:text-5xl lg:text-6xl uppercase tracking-widest glow-text leading-none" style="color: var(--theme-accent);">LIVE DEPARTURE SCHEDULE</h1>
+                        <p id="lbl-sub-title" class="text-sm md:text-xl text-slate-400 mt-1 md:mt-[-5px]">MAIN STUDIO • 
+                            <span class="inline-flex items-center gap-1">
+                                <button onclick="changeDateOffset(-1)" class="date-nav-btn">◀</button>
+                                <span id="lbl-today-date" class="text-white font-bold tracking-widest">LOADING...</span>
+                                <button onclick="changeDateOffset(1)" class="date-nav-btn">▶</button>
+                            </span>
+                        </p></div>
+                    </div>
+                </div>
+                <div class="text-left md:text-right w-full md:w-auto mt-2 md:mt-0 flex flex-row md:flex-col justify-between md:justify-end items-end border-t border-slate-800 md:border-none pt-2 md:pt-0">
+                    <div class="flex flex-col items-start md:items-end">
+                        <div class="flex items-baseline justify-start md:justify-end gap-2"><span class="text-lg md:text-2xl text-slate-500 font-bold hidden md:inline">LOCAL</span><div id="clock" class="text-4xl md:text-7xl font-bold glow-text leading-none cursor-pointer transition-transform" style="color: var(--theme-accent);">00:00:00</div></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex-grow min-h-0 relative overflow-y-auto overflow-x-auto rounded md:border-none custom-scrollbar pr-2" style="-webkit-overflow-scrolling: touch;">
+                <table class="w-full text-left min-w-max md:min-w-full">
+                    <thead><tr class="text-lg md:text-2xl"><th id="th-sched" class="pb-2 w-16 md:w-20 px-2 md:px-0">SCHEDULED</th><th id="th-actual" class="pb-2 w-16 md:w-20 text-slate-400 px-2 md:px-0">ACTUAL</th><th id="th-brand" class="pb-2 w-auto md:w-[30%] px-2 md:px-0">BRAND & PLATFORM</th><th id="th-host" class="pb-2 w-[15%] hidden md:table-cell">HOST</th><th id="th-dur" class="pb-2 w-16 md:w-20 hidden lg:table-cell">DURATION</th><th id="th-studio" class="pb-2 w-16 md:w-20 hidden sm:table-cell">STUDIO</th><th id="th-status" class="pb-2 w-24 md:w-40 text-right pr-2">STATUS</th></tr></thead>
+                    <tbody id="schedule-body"></tbody>
+                </table>
+            </div>
+
+            <div class="mt-2 pt-2 border-t-2 border-slate-700 flex-none w-full pb-16 md:pb-2 flex flex-col md:flex-row items-stretch md:items-center gap-2 md:gap-4">
+                <div class="flex gap-2 flex-none z-20 overflow-x-auto pb-1 md:pb-0">
+                    <button type="button" onclick="orbizGoBack('../index.html')" class="ds-tab-btn px-3 md:px-4 py-1 md:py-2 rounded text-base md:text-2xl tracking-widest whitespace-nowrap" title="Kembali ke halaman sebelumnya">← BACK</button>
+                    <a href="../index.html" class="ds-tab-btn px-3 md:px-4 py-1 md:py-2 rounded text-base md:text-2xl tracking-widest whitespace-nowrap" style="text-decoration:none;" title="Kembali ke Portal Utama">PORTAL</a>
+                    <button onclick="setDashboardGroup('ORBIZ', true)" id="tab-orbiz" class="ds-tab-btn active px-3 md:px-4 py-1 md:py-2 rounded text-base md:text-2xl tracking-widest whitespace-nowrap">ORBIZ STUDIO</button>
+                    <button onclick="setDashboardGroup('RECKITT', true)" id="tab-reckitt" class="ds-tab-btn px-3 md:px-4 py-1 md:py-2 rounded text-base md:text-2xl tracking-widest whitespace-nowrap">RECKITT GROUP</button>
+                </div>
+                <div class="marquee-container flex-grow md:border-l-2 border-slate-700 md:pl-4"><div id="marquee-text" class="text-xl md:text-2xl uppercase marquee-content glow-text" style="color: var(--theme-accent);">Loading text...</div></div>
+            </div>
+        </div>
+    </div>
+    <!-- === FULLSCREEN BUTTON (KHUSUS MAC/SAFARI) === -->
+    <div class="fixed bottom-4 right-4 z-50">
+        <button onclick="toggleFullscreen()" class="bg-slate-800 p-2 md:p-3 rounded-full border-2 hover:bg-slate-700 shadow-lg transition-all" style="color: var(--theme-accent); border-color: var(--theme-accent);" title="Toggle Fullscreen">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 md:h-6 md:w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 4l-5-5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+            </svg>
+        </button>
+    </div>
+
+    <!-- === AUTHENTICATION MODAL === -->
+    <div class="auth-overlay" id="auth-modal">
+        <div class="auth-box">
+            <h2>ADMIN ACCESS</h2>
+            <p class="text-xs text-slate-400 mb-4">Shortcut rahasia terdeteksi. Masukkan PIN Kernel.</p>
+            <input type="password" id="admin-pin" maxlength="6" autocomplete="off" onkeydown="if(event.key==='Enter') verifyAdmin()" placeholder="******">
+            <button onclick="verifyAdmin()">UNLOCK PANEL</button>
+            <button onclick="document.getElementById('auth-modal').style.display='none'" style="background:transparent; color:#94a3b8; font-size:16px;">Cancel</button>
+        </div>
+    </div>
+
+    <!-- === HIDDEN ADMIN PANEL OVERLAY === -->
+    <div id="admin-overlay">
+        <div class="max-w-7xl mx-auto p-4 md:p-6">
+            <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
+                <h1 class="text-2xl md:text-3xl font-bold text-white"><i class="fa-solid fa-lock-open text-green-400 mr-2"></i> LIDS EDITOR PANEL</h1>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="orbizGoBack('../index.html')" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 px-3 py-2 rounded text-xs font-semibold transition-colors"><i class="fa-solid fa-arrow-left mr-1"></i> Back</button>
+                    <a href="../index.html" class="bg-slate-700 hover:bg-slate-600 text-slate-100 px-3 py-2 rounded text-xs font-semibold transition-colors"><i class="fa-solid fa-table-cells-large mr-1"></i> Portal</a>
+                    <a href="operator.html" class="bg-slate-700 hover:bg-slate-600 text-slate-100 px-3 py-2 rounded text-xs font-semibold transition-colors"><i class="fa-solid fa-headset mr-1"></i> MCR Operator</a>
+                    <a href="host.html" class="bg-slate-700 hover:bg-slate-600 text-slate-100 px-3 py-2 rounded text-xs font-semibold transition-colors"><i class="fa-solid fa-microphone mr-1"></i> MCR Host</a>
+                    <a href="../data-management.html" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-2 rounded text-xs font-semibold transition-colors"><i class="fa-solid fa-database mr-1"></i> Management Data</a>
+                    <a href="../monitor.html" class="bg-blue-700 hover:bg-blue-600 text-white px-3 py-2 rounded text-xs font-semibold transition-colors"><i class="fa-solid fa-video mr-1"></i> AI Monitor</a>
+                    <button onclick="closeAdminPanel()" class="bg-red-600 hover:bg-red-500 text-white px-4 py-2 rounded text-xs md:text-sm font-bold transition-colors">Close Editor (Back to Viewer)</button>
+                </div>
+            </div>
+            
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                
+                <!-- KIRI: FORM & SETTING (Col-span-1) -->
+                <div class="space-y-6 lg:col-span-1">
+                    <!-- Form Input Manual -->
+                    <div class="admin-card p-4 rounded-xl">
+                        <h2 class="text-xl font-bold mb-4 text-blue-400" id="form-title">Add / Edit Schedule</h2>
+                        <form id="schedule-form" class="space-y-4">
+                            <input type="hidden" id="edit-id">
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div><label class="block text-xs text-slate-400">Date</label><input type="date" id="input-date" class="w-full p-2 rounded" required></div>
+                                <div><label class="block text-xs text-slate-400">Group / Tab</label><select id="input-group" class="w-full p-2 rounded"><option value="ORBIZ">ORBIZ STUDIO</option><option value="RECKITT">RECKITT GROUP</option></select></div>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                                <div class="sm:col-span-3"><label class="block text-xs text-slate-400">Brand</label><input type="text" id="input-brand" class="w-full p-2 rounded" required></div>
+                                <div class="sm:col-span-2"><label class="block text-xs text-slate-400">Platform</label><select id="input-platform" class="w-full p-2 rounded"><option value="SHOPEE">SHOPEE</option><option value="TIKTOK">TIKTOK</option><option value="SHOPEE, TIKTOK">SHOPEE & TIKTOK</option></select></div>
+                            </div>
+                            <div><label class="block text-xs text-slate-400">Host</label><input type="text" id="input-host" class="w-full p-2 rounded"></div>
+                            <div class="bg-slate-800 p-2 rounded border border-slate-700">
+                                <div class="grid grid-cols-2 gap-2 mb-2">
+                                    <div><label class="block text-[10px] text-slate-400">Scheduled Time</label><input type="time" id="input-time" class="w-full p-1 rounded" required></div>
+                                    <div><label class="block text-[10px] text-slate-400">Actual Time</label><input type="time" id="input-actual-time" class="w-full p-1 rounded"></div>
+                                </div>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <div><label class="block text-[10px] text-slate-400">Diff(Min)</label><input type="number" id="input-delay" class="w-full p-1 rounded" value="0"></div>
+                                    <div><label class="block text-[10px] text-slate-400">Duration (Min)</label><input type="number" id="input-duration" class="w-full p-1 rounded" value="60"></div>
+                                </div>
+                            </div>
+                            <div><label class="block text-xs text-slate-400">Studio</label><input type="text" id="input-studio" class="w-full p-2 rounded" placeholder="e.g. STD-1"></div>
+                            <div class="grid grid-cols-2 gap-2">
+                                <div><label class="block text-xs text-slate-400">Status</label><select id="input-status-override" class="w-full p-2 rounded"><option value="AUTO">AUTO</option><option value="HOLD">HOLD</option><option value="CANCELED">CANCELED</option></select></div>
+                                <div><label class="block text-xs text-slate-400">Note</label><input type="text" id="input-note" class="w-full p-2 rounded"></div>
+                            </div>
+                            <div class="flex gap-2 mt-4">
+                                <button type="submit" id="btn-save" class="flex-1 bg-blue-600 text-white p-2 rounded font-bold hover:bg-blue-500">Save Data</button>
+                                <button type="button" id="btn-cancel" onclick="resetForm()" class="hidden bg-slate-600 text-white p-2 rounded">Cancel</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <!-- Custom Platform Builder -->
+                    <div class="admin-card p-4 rounded-xl mt-4">
+                        <h2 class="text-sm font-bold text-slate-400 mb-2">Custom Platform Builder</h2>
+                        <div class="bg-slate-800 p-2 rounded border border-slate-700">
+                            <label class="text-[10px] text-slate-400 block mb-1">Tambah Platform Baru</label>
+                            <div class="flex gap-2 mb-3">
+                                <input type="text" id="cp-name" placeholder="Nama (Mis. LAZMALL)" class="w-full text-xs p-1.5 rounded bg-slate-900 border border-slate-600 text-white uppercase">
+                                <input type="color" id="cp-bg" value="#0f172a" class="w-10 h-8 rounded cursor-pointer border border-slate-600">
+                                <input type="color" id="cp-text" value="#38bdf8" class="w-10 h-8 rounded cursor-pointer border border-slate-600">
+                                <button onclick="addCustomPlatform()" class="bg-indigo-600 text-white px-3 rounded text-xs hover:bg-indigo-500 font-bold transition-colors">Add</button>
+                            </div>
+                            <div id="custom-platform-list" class="flex flex-wrap gap-2"></div>
+                        </div>
+                    </div>
+
+                    <!-- Display Settings -->
+                    <div class="admin-card p-4 rounded-xl mt-4">
+                        <h2 class="text-sm font-bold text-slate-400 mb-2">Display Settings</h2>
+                        <input type="text" id="input-main-title" class="w-full p-2 mb-2 rounded font-bold" placeholder="LIVE DEPARTURE SCHEDULE">
+                        <textarea id="input-marquee" class="w-full p-2 mb-2 rounded" placeholder="Running text..."></textarea>
+                        <div class="flex items-center gap-2 mb-4"><span class="text-xs text-slate-400">Marquee Speed:</span> <input type="range" id="input-speed" min="5" max="60" class="w-full h-1"></div>
+                        <button onclick="saveAdminSettings()" class="w-full bg-emerald-600 text-white py-2 rounded font-bold shadow hover:bg-emerald-500 transition-colors">Push Display Update</button>
+                    </div>
+                </div>
+
+                <!-- KANAN: LIST & ADVANCED SYNC (Col-span-2) -->
+                <div class="admin-card p-4 rounded-xl lg:col-span-2 flex flex-col max-h-[85vh]">
+                    <!-- ORCA MASTER CONTROL AUTO-SYNC BAR -->
+                    <div class="bg-indigo-950/60 p-3.5 rounded-lg border border-indigo-500/60 mb-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <div class="flex items-center gap-2">
+                                    <span class="text-xs font-bold uppercase tracking-wider text-indigo-300"><i class="fa-solid fa-arrows-rotate mr-1"></i> ORCA Master Control Sync</span>
+                                    <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-900/80 text-emerald-300 border border-emerald-600/50">Safe Upsert</span>
+                                </div>
+                                <p id="orca-sync-status" class="text-[11px] text-slate-300 mt-1">Siap — upload/edit di MCR otomatis tersinkron ke ORCA tanpa menghapus data ORCA yang sudah ada.</p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-3">
+                                <div class="flex items-center gap-1.5">
+                                    <label for="orca-target-branch" class="text-xs text-slate-300">Branch:</label>
+                                    <select id="orca-target-branch" onchange="onOrcaSyncConfigChange()" class="text-xs p-1.5 rounded bg-slate-900 border border-slate-600 text-white">
+                                        <option value="Jakarta">Jakarta (JKT)</option>
+                                        <option value="Bandung">Bandung (BDG)</option>
+                                    </select>
+                                </div>
+                                <label class="inline-flex items-center gap-1.5 text-xs text-slate-200 cursor-pointer select-none">
+                                    <input type="checkbox" id="orca-auto-sync-toggle" checked onchange="onOrcaSyncConfigChange()" class="w-4 h-4 accent-indigo-500 rounded cursor-pointer">
+                                    <span>Auto-Sync</span>
+                                </label>
+                                <button type="button" id="btn-orca-manual-sync" onclick="manualSyncAllToOrca()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded text-xs font-bold transition-colors">
+                                    <i class="fa-solid fa-cloud-arrow-up mr-1"></i> Sync Sekarang
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-800 p-4 rounded-lg border border-slate-600 mb-4">
+                        <h3 class="text-white font-bold mb-2">Smart XLSX Importer</h3>
+                        <div class="flex gap-4 items-end">
+                            <div><label class="block text-xs text-slate-400">Target Tab:</label><select id="import-group" class="p-2 rounded"><option value="ORBIZ">ORBIZ STUDIO</option><option value="RECKITT">RECKITT GROUP</option></select></div>
+                            <label class="cursor-pointer bg-green-700 hover:bg-green-600 px-4 py-2 rounded font-bold text-white transition-colors">Import File<input type="file" class="hidden" accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel" onchange="handleSmartFileUpload(event)"></label>
+                        </div>
+                    </div>
+
+                    <!-- TABS MENU -->
+                    <div class="flex border-b border-slate-700 mb-4 flex-wrap">
+                        <button class="tab-btn active" onclick="switchAdminTab('ORBIZ')">ORBIZ <span id="tab-count-orbiz" class="badge-count px-2 py-0.5 rounded-full text-[10px]">0</span></button>
+                        <button class="tab-btn" onclick="switchAdminTab('RECKITT')">RECKITT <span id="tab-count-reckitt" class="badge-count px-2 py-0.5 rounded-full text-[10px]">0</span></button>
+                        <button class="tab-btn" onclick="switchAdminTab('ADVANCED-SYNC')"><i class="fa-solid fa-camera mr-2"></i> ADVANCED SYNC (OCR)</button>
+                    </div>
+
+                    <!-- TAB: ORBIZ -->
+                    <div id="tab-ORBIZ" class="tab-content active h-full overflow-hidden">
+                        <div class="flex justify-between items-center mb-2"><h2 class="text-lg font-bold">Orbiz Schedules</h2><button onclick="resetDataByGroup('ORBIZ')" class="text-xs text-red-400 hover:text-red-300">Clear Data</button></div>
+                        <div class="overflow-auto border border-slate-700 rounded custom-scrollbar flex-grow"><table class="w-full text-left"><thead><tr><th class="p-2">Date</th><th class="p-2">Time</th><th class="p-2">Info</th><th class="p-2">Studio</th><th class="p-2 text-right">Act</th></tr></thead><tbody id="list-ORBIZ" class="text-sm"></tbody></table></div>
+                    </div>
+                    
+                    <!-- TAB: RECKITT -->
+                    <div id="tab-RECKITT" class="tab-content h-full overflow-hidden">
+                        <div class="flex justify-between items-center mb-2"><h2 class="text-lg font-bold">Reckitt Schedules</h2><button onclick="resetDataByGroup('RECKITT')" class="text-xs text-red-400 hover:text-red-300">Clear Data</button></div>
+                        <div class="overflow-auto border border-slate-700 rounded custom-scrollbar flex-grow"><table class="w-full text-left"><thead><tr><th class="p-2">Date</th><th class="p-2">Time</th><th class="p-2">Info</th><th class="p-2">Studio</th><th class="p-2 text-right">Act</th></tr></thead><tbody id="list-RECKITT" class="text-sm"></tbody></table></div>
+                    </div>
+
+                    <!-- TAB: ADVANCED SYNC (OCR & RECKITT EXCEL) -->
+                    <div id="tab-ADVANCED-SYNC" class="tab-content h-full overflow-hidden">
+                        <div class="flex justify-between items-center mb-2">
+                            <h2 class="text-lg font-bold text-indigo-400">Reckitt Advanced Sync & AI OCR</h2>
+                        </div>
+                        
+                        <div class="overflow-auto custom-scrollbar flex-grow pr-2 pb-4">
+                            <!-- Step 1: Upload -->
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                                <div class="bg-slate-800 p-4 rounded border border-slate-600">
+                                    <p class="text-sm font-bold text-slate-300 mb-2">1A. UPLOAD EXCEL (Horizontal):</p>
+                                    <input type="file" id="reckittExcelFile" accept=".xlsx, .xls" class="w-full text-xs text-slate-400 bg-slate-900 border border-slate-700 rounded p-2">
+                                </div>
+                                <div class="bg-slate-800 p-4 rounded border border-slate-600">
+                                    <p class="text-sm font-bold text-slate-300 mb-2">1B. UPLOAD FOTO JADWAL (OCR):</p>
+                                    <input type="file" id="reckittImageFile" accept="image/*" class="w-full text-xs text-slate-400 bg-slate-900 border border-slate-700 rounded p-2">
+                                </div>
+                            </div>
+                            
+                            <!-- OCR Text Area -->
+                            <div id="ocrArea" style="display:none;" class="bg-indigo-900/30 p-4 rounded border border-indigo-500 mb-4">
+                                <h3 class="font-bold text-indigo-300 mb-2">HASIL BACAAN AI (OCR)</h3>
+                                <p class="text-xs text-slate-400 mb-2">Bantu AI merapikan teks sebelum jadi tabel. Pisahkan data dengan koma (,) atau garis lurus (|).</p>
+                                <textarea id="ocrText" class="w-full h-32 bg-slate-900 border border-slate-600 rounded p-2 text-white font-mono text-sm mb-2"></textarea>
+                                <button onclick="processOCRText()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2 px-4 rounded text-sm transition-colors">UBAH TEKS MENJADI TABEL</button>
+                            </div>
+
+                            <!-- Preview Table Area -->
+                            <div id="previewArea" style="display:none;" class="bg-slate-800 p-4 rounded border border-slate-600 mb-4">
+                                <h3 class="font-bold text-emerald-400 mb-1">2. CEK & EDIT DATA SEBELUM UPLOAD</h3>
+                                <p class="text-xs text-slate-400 mb-3">Klik langsung pada teks di dalam tabel untuk mengedit nama yang salah (typo).</p>
+                                <div class="overflow-auto border border-slate-700 rounded custom-scrollbar max-h-64 mb-3">
+                                    <table class="w-full text-left text-sm whitespace-nowrap">
+                                        <thead class="bg-slate-900 sticky top-0">
+                                            <tr>
+                                                <th class="p-2 border-b border-slate-700">TANGGAL</th><th class="p-2 border-b border-slate-700">JAM</th>
+                                                <th class="p-2 border-b border-slate-700">BRAND</th><th class="p-2 border-b border-slate-700">HOST</th>
+                                                <th class="p-2 border-b border-slate-700">DURASI</th><th class="p-2 border-b border-slate-700 text-center">X</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="previewBody"></tbody>
+                                    </table>
+                                </div>
+                                <button onclick="confirmReckittPreviewData()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 px-4 rounded text-sm transition-colors">DATA SUDAH BENAR & LANJUT MAPPING</button>
+                            </div>
+
+                            <!-- Mapping Area -->
+                            <div id="mappingArea" style="display:none;" class="bg-slate-800 p-4 rounded border border-slate-600">
+                                <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-2">
+                                    <span class="font-bold text-slate-300">TARGET TAB:</span>
+                                    <select id="targetGroup" class="bg-slate-900 border border-slate-600 rounded p-1 text-sm text-white font-bold"><option value="RECKITT">RECKITT GROUP</option><option value="ORBIZ">ORBIZ STUDIO</option></select>
+                                </div>
+                                <h3 class="font-bold text-blue-400 mb-3">3. MAPPING STUDIO</h3>
+                                <div id="brandList" class="mb-4"></div>
+                                <button onclick="pushReckittToFirebase()" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 rounded uppercase tracking-wider transition-colors">Push & Sinkronkan ke FIDS</button>
+                            </div>
+                            
+                            <div id="ocrStatusMsg" class="mt-4 text-center text-sm font-bold"></div>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const firebaseConfig = { apiKey: "AIzaSyCcRkeK6_0aOM052_X1qtxJJQ5Hc3m4dq4", authDomain: "orbiz-ls-dash.firebaseapp.com", databaseURL: "https://orbiz-ls-dash-default-rtdb.firebaseio.com", projectId: "orbiz-ls-dash", storageBucket: "orbiz-ls-dash.firebasestorage.app" };
+        if (!firebase.apps.length) { firebase.initializeApp(firebaseConfig); }
+        const db = firebase.database();
+
+        let schedules = []; 
+        let config = { mainTitle: "", marqueeText: "Loading...", marqueeSpeed: 25, timeFormat: "24h", language: "en", theme: { bg: "#111111", text: "#fca5a5", accent: "#fbbf24" }, logos: { "ORBIZ": "", "RECKITT": "" }, customPlatforms: [], tabNames: { ORBIZ: "ORBIZ STUDIO", RECKITT: "RECKITT GROUP" }, autoRotate: true, rotateInterval: 15, endingSoonThreshold: 10 };
+        let activeTabGroup = "ORBIZ"; let autoRotateTimer = null; 
+        let viewDateOffset = 0; 
+        
+        function getViewDateStr() { const d = new Date(); d.setDate(d.getDate() + viewDateOffset); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+        function changeDateOffset(offset) { viewDateOffset += offset; renderDashboard(); updateClock(); }
+        
+        function timeToMinutes(t) { if(!t) return 0; let [h, m] = t.split(':').map(Number); return (h || 0) * 60 + (m || 0); }
+        function addMinutesToTime(timeStr, minutes) { if (!timeStr) return ""; if (parseInt(minutes) === 0) return timeStr; let [h, m] = timeStr.split(':').map(Number); const total = h * 60 + m + parseInt(minutes || 0); let newH = Math.floor(total / 60) % 24; let newM = total % 60; if (newH < 0) newH += 24; if (newM < 0) newM += 60; return `${newH.toString().padStart(2, '0')}:${newM.toString().padStart(2, '0')}`; }
+        function formatDisplayTime(timeStr) { if (!timeStr) return ""; if (config.timeFormat === "24h") return timeStr; const parts = timeStr.split(/[:.]/); if (parts.length < 2) return timeStr; const h = parseInt(parts[0]); const m = parseInt(parts[1]); const ampm = h >= 12 ? 'PM' : 'AM'; const h12 = h % 12 || 12; return `${h12.toString().padStart(2,'0')}:${m.toString().padStart(2,'0')} ${ampm}`; }
+
+        function getEnrichedSchedules() { 
+            let cloned = JSON.parse(JSON.stringify(schedules)); let groups = {}; 
+            cloned.forEach(s => { let key = s.date + "_" + s.studio; if(!groups[key]) groups[key] = []; groups[key].push(s); }); 
+            Object.keys(groups).forEach(key => { 
+                let grp = groups[key]; grp.sort((a,b) => timeToMinutes(a.time) - timeToMinutes(b.time)); 
+                let prevActualEndMinutes = 0; let prevSchedEndMinutes = 0; 
+                grp.forEach(item => { 
+                    let schedStart = timeToMinutes(item.time); let manDelay = item.delay || 0; let intendedStart = schedStart + manDelay; let isBackToBack = (prevSchedEndMinutes === schedStart) && (prevSchedEndMinutes !== 0); 
+                    if (isBackToBack) { item.actualStartMinutes = prevActualEndMinutes + manDelay; } else { if (prevActualEndMinutes > intendedStart) { item.actualStartMinutes = prevActualEndMinutes; } else { item.actualStartMinutes = intendedStart; } } 
+                    item.effectiveDelay = item.actualStartMinutes - schedStart; item.actualEndMinutes = item.actualStartMinutes + item.duration; prevActualEndMinutes = item.actualEndMinutes; prevSchedEndMinutes = schedStart + item.duration; 
+                }); 
+            }); return cloned; 
+        }
+
+        function getStatus(item) {
+            if (item.statusOverride === "HOLD") return { text: "HOLD", css: "status-hold" }; 
+            if (item.statusOverride === "CANCELED") return { text: "CANCELLED", css: "status-cancelled" };
+            if (viewDateOffset < 0) return { text: "FINISHED", css: "status-finished" };
+            if (viewDateOffset > 0) return { text: "SCHEDULED", css: "status-waiting" };
+
+            const curMin = new Date().getHours() * 60 + new Date().getMinutes(); 
+            const actualStart = item.actualStartMinutes; const actualEnd = item.actualEndMinutes;
+            
+            if (curMin >= actualEnd) return { text: "FINISHED", css: "status-finished" };
+            if (curMin >= actualStart && curMin < actualEnd) { if ((actualEnd - curMin) <= (config.endingSoonThreshold || 10)) return { text: "ENDING SOON", css: "status-ending" }; return { text: "ON AIR 🔴", css: "status-live" }; }
+            if (item.effectiveDelay > 0) return { text: `LATE ${item.effectiveDelay}M`, css: "status-delayed" }; else if (item.effectiveDelay < 0) return { text: `EARLY ${Math.abs(item.effectiveDelay)}M`, css: "status-early" };
+            if (actualStart - curMin <= 30 && actualStart - curMin > 0) return { text: "PREPARING", css: "status-prep" }; return { text: "SCHEDULED", css: "status-waiting" };
+        }
+
+        function applyTheme() { 
+            const root = document.documentElement; root.style.setProperty('--marquee-speed', (config.marqueeSpeed || 25) + 's'); 
+            document.getElementById('lbl-main-title').innerText = config.mainTitle || "LIVE DEPARTURE SCHEDULE"; 
+            document.getElementById('marquee-text').innerText = config.marqueeText; 
+            document.getElementById('tab-orbiz').innerText = config.tabNames.ORBIZ; document.getElementById('tab-reckitt').innerText = config.tabNames.RECKITT; 
+            if (autoRotateTimer) clearInterval(autoRotateTimer); if (config.autoRotate && config.rotateInterval > 0) { autoRotateTimer = setInterval(() => { const nextGroup = activeTabGroup === 'ORBIZ' ? 'RECKITT' : 'ORBIZ'; setDashboardGroup(nextGroup, false); }, config.rotateInterval * 1000); }
+        }
+
+        function setDashboardGroup(group, manualClick = false) { activeTabGroup = group; document.getElementById('tab-orbiz').classList.remove('active'); document.getElementById('tab-reckitt').classList.remove('active'); if(group === 'ORBIZ') document.getElementById('tab-orbiz').classList.add('active'); if(group === 'RECKITT') document.getElementById('tab-reckitt').classList.add('active'); renderDashboard(); if (manualClick && config.autoRotate) { clearInterval(autoRotateTimer); autoRotateTimer = setInterval(() => { const nextGroup = activeTabGroup === 'ORBIZ' ? 'RECKITT' : 'ORBIZ'; setDashboardGroup(nextGroup, false); }, config.rotateInterval * 1000); } }
+
+        function renderDashboard() {
+            const tbody = document.getElementById('schedule-body'); tbody.innerHTML = ''; const viewStr = getViewDateStr(); const enrichedSchedules = getEnrichedSchedules();
+            let filteredSchedules = enrichedSchedules.filter(s => s.date === viewStr && s.group === activeTabGroup); const sorted = filteredSchedules.sort((a, b) => a.actualStartMinutes - b.actualStartMinutes);
+            if(sorted.length === 0) { tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-slate-500 font-sans">NO SCHEDULES FOUND FOR THIS DATE</td></tr>`; return; }
+            sorted.forEach(item => {
+                const status = getStatus(item); const tr = document.createElement('tr'); tr.className = "hover:bg-slate-800 border-b border-slate-800";
+                const actualTimeStr = addMinutesToTime(item.time, item.effectiveDelay || 0); let actualColor = "text-slate-600 opacity-60"; if(item.effectiveDelay > 0) actualColor = "text-orange-500 font-bold glow-text"; if(item.effectiveDelay < 0) actualColor = "text-green-400 font-bold glow-text";
+                
+                let pUpper = item.platform ? item.platform.toUpperCase() : ""; let badgeHtml = "";
+                if (pUpper === 'SHOPEE') { badgeHtml = `<span class="badge-shopee text-xs px-2 py-0.5 rounded font-bold uppercase" style="font-size: 0.6em; vertical-align: middle;">${pUpper}</span>`; } 
+                else if (pUpper === 'TIKTOK') { badgeHtml = `<span class="badge-tiktok text-xs px-2 py-0.5 rounded font-bold uppercase" style="font-size: 0.6em; vertical-align: middle;">${pUpper}</span>`; } 
+                else if (pUpper.includes('SHOPEE') && pUpper.includes('TIKTOK')) { badgeHtml = `<span class="badge-shopee-tiktok text-xs px-2 py-0.5 rounded font-bold uppercase" style="font-size: 0.6em; vertical-align: middle;">SHOPEE & TIKTOK</span>`; } 
+                else { 
+                    let customP = config.customPlatforms && config.customPlatforms.find(c => c.name === pUpper); 
+                    if (customP) { badgeHtml = `<span class="text-xs px-2 py-0.5 rounded font-bold uppercase" style="background-color: ${customP.bg}; color: ${customP.text}; border: 1px solid ${customP.text}40; font-size: 0.6em; vertical-align: middle;">${pUpper}</span>`; } 
+                    else { badgeHtml = `<span class="badge-general text-xs px-2 py-0.5 rounded font-bold uppercase" style="font-size: 0.6em; vertical-align: middle;">${pUpper}</span>`; } 
+                }
+
+                let brandHtml = `<div class="uppercase tracking-wide text-lg md:text-2xl truncate text-white" style="max-width: 280px;">${item.brand} ${badgeHtml}</div>`; if (item.note) brandHtml += `<div class="text-xs mt-1 animate-pulse italic" style="color: var(--color-cyan-retro);">⚠️ ${item.note}</div>`;
+                tr.innerHTML = `<td class="font-bold font-mono text-lg md:text-2xl" style="color: var(--theme-accent);">${formatDisplayTime(item.time)}</td><td class="font-mono text-lg md:text-2xl ${actualColor}">${formatDisplayTime(actualTimeStr)}</td><td>${brandHtml}</td><td class="text-slate-400 truncate pr-4 hidden md:table-cell">${item.host || '-'}</td><td class="font-mono text-slate-300 hidden lg:table-cell">${item.duration}m</td><td class="font-mono text-blue-300 hidden sm:table-cell">${item.studio}</td><td class="text-right text-lg md:text-2xl pr-2 ${status.css}">${status.text}</td>`; tbody.appendChild(tr);
+            });
+        }
+
+        function updateClock() { 
+            const now = new Date(); document.getElementById('clock').innerText = now.toLocaleTimeString('id-ID', { hour12: false }); 
+            const viewDate = new Date(); viewDate.setDate(viewDate.getDate() + viewDateOffset);
+            document.getElementById('lbl-today-date').innerText = viewDate.toLocaleDateString('en-US', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase();
+            renderDashboard(); 
+        }
+
+        function loadData() {
+            db.ref('fids_data').on('value', (snapshot) => { const data = snapshot.val(); if (data) { schedules = JSON.parse(data).map(s => ({ ...s, date: s.date || getViewDateStr(), group: s.group || "ORBIZ" })); } else { schedules = []; } renderDashboard(); if(document.getElementById('admin-overlay').style.display === 'block') renderAdminLists(); });
+            db.ref('fids_config').on('value', (snapshot) => { 
+                const conf = snapshot.val(); 
+                if (conf) { 
+                    const parsed = JSON.parse(conf); config = { ...config, ...parsed }; 
+                    if(!config.customPlatforms) config.customPlatforms = [];
+                } 
+                applyTheme(); 
+                if(document.getElementById('admin-overlay').style.display === 'block') renderCustomPlatformsUI();
+            });
+        }
+
+        async function runBootSequence() {
+            const lines = [
+                "> INITIALIZING ORBIZ FIDS KERNEL...", 
+                "> CONNECTING TO CLOUD NODE: SG-1...", 
+                "> RETRIEVING SCHEDULE DATABASE...", 
+                "> LOADING RETRO_CRT_SHADERS...", 
+                "> SYNCING LOCAL TIME WITH UTC...", 
+                "> STATUS: ALL SYSTEMS NOMINAL.", 
+                "> WELCOME TO ORBIZ FIDS DASHBOARD v7.0.0",
+            ];
+            const container = document.getElementById('boot-text');
+            for (const line of lines) { 
+                const div = document.createElement('div'); 
+                div.innerHTML = line; 
+                container.appendChild(div); 
+                await new Promise(r => setTimeout(r, 100)); 
+            }
+            setTimeout(() => { 
+                document.getElementById('boot-loader').style.opacity = '0'; 
+                setTimeout(() => document.getElementById('boot-loader').style.display = 'none', 500); 
+            }, 1000);
+        }
+
+        runBootSequence();
+        loadData(); 
+        setInterval(updateClock, 1000);
+
+        // === SHORTCUT ADMIN LOGIC ===
+        document.addEventListener('keydown', function(event) {
+            if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'a') {
+                event.preventDefault();
+                if (document.getElementById('admin-overlay').style.display !== 'block') {
+                    document.getElementById('auth-modal').style.display = 'flex';
+                    document.getElementById('admin-pin').focus();
+                }
+            }
+        });
+
+        function verifyAdmin() {
+            if(document.getElementById('admin-pin').value === '123456') {
+                document.getElementById('auth-modal').style.display = 'none'; document.getElementById('admin-pin').value = '';
+                openAdminPanel();
+            } else { alert("ACCESS DENIED: Invalid PIN."); document.getElementById('admin-pin').value = ''; }
+        }
+
+        function openAdminPanel() {
+            document.getElementById('admin-overlay').style.display = 'block'; document.getElementById('dashboard-view').style.display = 'none';
+            document.getElementById('input-date').value = getViewDateStr(); document.getElementById('input-main-title').value = config.mainTitle; document.getElementById('input-marquee').value = config.marqueeText;
+            renderAdminLists(); renderCustomPlatformsUI();
+        }
+
+        function closeAdminPanel() { document.getElementById('admin-overlay').style.display = 'none'; document.getElementById('dashboard-view').style.display = 'flex'; }
+
+        // === ADMIN PANEL CRUD & CUSTOM PLATFORM LOGIC ===
+        function switchAdminTab(tabName) {
+            document.querySelectorAll('#admin-overlay .tab-btn').forEach(btn => btn.classList.remove('active')); document.querySelectorAll('#admin-overlay .tab-content').forEach(content => content.classList.remove('active'));
+            event.target.closest('.tab-btn').classList.add('active'); document.getElementById(`tab-${tabName}`).classList.add('active');
+        }
+
+        function renderCustomPlatformsUI() {
+            const list = document.getElementById('custom-platform-list'); if(!list) return;
+            list.innerHTML = ''; const select = document.getElementById('input-platform'); const currentVal = select.value; 
+
+            select.innerHTML = `<option value="SHOPEE">SHOPEE</option><option value="TIKTOK">TIKTOK</option><option value="SHOPEE, TIKTOK">SHOPEE & TIKTOK</option>`;
+            if(config.customPlatforms) {
+                config.customPlatforms.forEach(p => {
+                    const badge = document.createElement('div'); badge.className = "flex items-center gap-1 text-[10px] px-2 py-1 rounded bg-slate-900 border border-slate-700";
+                    badge.innerHTML = `<span style="background:${p.bg}; color:${p.text}" class="px-1.5 py-0.5 rounded font-bold">${p.name}</span> <i class="fa-solid fa-times text-slate-500 hover:text-red-500 cursor-pointer ml-1" onclick="removeCustomPlatform('${p.name}')"></i>`;
+                    list.appendChild(badge); const opt = document.createElement('option'); opt.value = p.name; opt.innerText = p.name; select.appendChild(opt);
+                });
+            }
+            if (currentVal) select.value = currentVal;
+        }
+
+        function addCustomPlatform() {
+            const name = document.getElementById('cp-name').value.trim().toUpperCase(); const bg = document.getElementById('cp-bg').value; const txt = document.getElementById('cp-text').value;
+            if(!name) return; if(!config.customPlatforms) config.customPlatforms = [];
+            if(!config.customPlatforms.find(p => p.name === name)) { config.customPlatforms.push({name, bg, text: txt}); saveAdminSettings(); }
+            document.getElementById('cp-name').value = '';
+        }
+        function removeCustomPlatform(name) { if(confirm(`Hapus ${name}?`)){ config.customPlatforms = config.customPlatforms.filter(p => p.name !== name); saveAdminSettings(); } }
+
+        function renderAdminLists() {
+            const tbodyOrbiz = document.getElementById('list-ORBIZ'); tbodyOrbiz.innerHTML = '';
+            const tbodyReckitt = document.getElementById('list-RECKITT'); tbodyReckitt.innerHTML = '';
+            let countOrbiz = 0; let countReckitt = 0;
+
+            const enriched = getEnrichedSchedules();
+            enriched.sort((a,b)=> { if(a.date !== b.date) return a.date.localeCompare(b.date); return a.actualStartMinutes - b.actualStartMinutes; }).forEach(item => {
+                const tr = document.createElement('tr'); tr.className = "hover:bg-slate-800 border-b border-slate-700";
+                tr.innerHTML = `<td class="p-2 text-slate-400">${item.date}</td><td class="p-2 font-mono text-blue-400">${item.time}</td><td class="p-2 font-bold">${item.brand}<br><span class="font-normal text-[10px] text-slate-500">${item.host}</span></td><td class="p-2 text-slate-300">${item.studio}</td><td class="p-2 text-right whitespace-nowrap"><button onclick="editSchedule(${item.id})" class="text-[10px] bg-blue-900 text-white px-2 py-1 rounded">Edit</button> <button onclick="deleteSchedule(${item.id})" class="text-[10px] bg-red-900 text-white px-2 py-1 rounded">Del</button></td>`; 
+                if (item.group === "ORBIZ") { tbodyOrbiz.appendChild(tr); countOrbiz++; } else { tbodyReckitt.appendChild(tr); countReckitt++; }
+            });
+
+            document.getElementById('tab-count-orbiz').innerText = countOrbiz; document.getElementById('tab-count-reckitt').innerText = countReckitt;
+        }
+
+        const form = document.getElementById('schedule-form');
+        form.addEventListener('submit', (e) => {
+            e.preventDefault(); const id = document.getElementById('edit-id').value;
+            const data = {
+                id: id ? parseInt(id) : Date.now(), date: document.getElementById('input-date').value, group: document.getElementById('input-group').value,
+                brand: document.getElementById('input-brand').value, platform: document.getElementById('input-platform').value, host: document.getElementById('input-host').value,
+                time: document.getElementById('input-time').value, duration: parseInt(document.getElementById('input-duration').value), studio: document.getElementById('input-studio').value,
+                delay: parseInt(document.getElementById('input-delay').value || 0), statusOverride: document.getElementById('input-status-override').value, note: document.getElementById('input-note').value
+            };
+            if(id) { const idx = schedules.findIndex(s => s.id === parseInt(id)); if(idx !== -1) schedules[idx] = data; } else schedules.push(data);
+            db.ref('fids_data').set(JSON.stringify(schedules)).then(() => {
+                if (String(data.statusOverride || '').toUpperCase() === 'CANCELED') {
+                    triggerOrcaDeleteSingle(data.id, data);
+                } else {
+                    triggerOrcaAutoSync([data], id ? 'Edit jadwal' : 'Tambah jadwal');
+                }
+            });
+            resetForm();
+        });
+
+        function editSchedule(id) {
+            const item = schedules.find(s => s.id === id);
+            if(item) {
+                document.getElementById('edit-id').value = item.id; document.getElementById('input-date').value = item.date; document.getElementById('input-group').value = item.group; 
+                document.getElementById('input-brand').value = item.brand; 
+                
+                renderCustomPlatformsUI(); const platSelect = document.getElementById('input-platform');
+                let pVal = item.platform ? item.platform.trim().toUpperCase() : "SHOPEE";
+                if(pVal.includes("SHOPEE") && pVal.includes("TIKTOK")) pVal = "SHOPEE, TIKTOK";
+                if (!Array.from(platSelect.options).some(opt => opt.value === pVal)) { const opt = document.createElement('option'); opt.value = pVal; opt.innerText = pVal; platSelect.appendChild(opt); }
+                setTimeout(() => { platSelect.value = pVal; }, 50);
+
+                document.getElementById('input-host').value = item.host; document.getElementById('input-time').value = item.time; document.getElementById('input-duration').value = item.duration;
+                document.getElementById('input-studio').value = item.studio; document.getElementById('input-delay').value = item.delay || 0; document.getElementById('input-status-override').value = item.statusOverride || "AUTO";
+                document.getElementById('form-title').innerText = "Edit Schedule"; document.getElementById('btn-save').innerText = "Update"; document.getElementById('btn-cancel').classList.remove('hidden');
+            }
+        }
+        function deleteSchedule(id) {
+            if(confirm('Hapus jadwal ini?')) {
+                const removedItem = schedules.find(s => s.id === id) || null;
+                schedules = schedules.filter(s=>s.id!==id);
+                db.ref('fids_data').set(JSON.stringify(schedules)).then(() => {
+                    triggerOrcaDeleteSingle(id, removedItem);
+                });
+            }
+        }
+        function resetForm() { form.reset(); document.getElementById('edit-id').value = ''; document.getElementById('form-title').innerText = "Add Schedule"; document.getElementById('btn-save').innerText = "Save Data"; document.getElementById('btn-cancel').classList.add('hidden'); }
+        function resetDataByGroup(group) {
+            if(confirm(`Hapus SEMUA jadwal ${group}?`)) {
+                schedules = schedules.filter(s => s.group !== group);
+                db.ref('fids_data').set(JSON.stringify(schedules)).then(() => {
+                    triggerOrcaClearGroup(group);
+                });
+            }
+        }
+
+        function saveAdminSettings() {
+            config.mainTitle = document.getElementById('input-main-title').value.trim();
+            config.marqueeText = document.getElementById('input-marquee').value.toUpperCase();
+            config.marqueeSpeed = document.getElementById('input-speed').value;
+            db.ref('fids_config').set(JSON.stringify(config)).then(() => alert("Display Updated & Saved!"));
+        }
+
+        // === SMART XLSX IMPORTER ===
+        function extractDuration(str) { if(!str) return 60; let hMatch = String(str).match(/(\d+)h/i); let mMatch = String(str).match(/(\d+)m/i); let h = hMatch ? parseInt(hMatch[1]) : 0; let m = mMatch ? parseInt(mMatch[1]) : 0; let total = (h * 60) + m; return total > 0 ? total : parseInt(str) || 60; }
+        function formatStudio(str) { if(!str) return "STD-1"; let m = String(str).match(/Studio\s*(\d+)/i); return m ? `STD-${m[1]}` : String(str); }
+        function formatToYYYYMMDD(dateStr) {
+            if (!dateStr) return getViewDateStr();
+            if (typeof dateStr === 'number') { const date = new Date(Math.round((dateStr - 25569) * 86400 * 1000)); return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`; }
+            let str = String(dateStr).trim(); if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+            let match = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+            if (match) { let day = parseInt(match[1]), month = parseInt(match[2]), year = parseInt(match[3]); if (year < 100) year += 2000; if (month > 12) { let temp = day; day = month; month = temp; } return `${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`; }
+            let d = new Date(str); if (!isNaN(d.getTime())) return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; return getViewDateStr();
+        }
+
+        function handleSmartFileUpload(e) {
+            const file = e.target.files[0]; if (!file) return; const groupSelect = document.getElementById('import-group').value; const reader = new FileReader();
+            reader.onload = function(evt) {
+                const data = new Uint8Array(evt.target.result); const workbook = XLSX.read(data, {type: 'array'});
+                const jsonData = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], {raw: false});
+                if (jsonData.length === 0) return alert("File kosong/salah.");
+                const news = []; let rowId = Date.now();
+                jsonData.forEach(row => {
+                    const rowLower = {}; Object.keys(row).forEach(k => { rowLower[k.toLowerCase().trim()] = row[k]; });
+                    let dBrand = rowLower['brand'] || "UNKNOWN"; let dHost = rowLower['host'] || "-"; if(dBrand === "UNKNOWN" && dHost === "-") return;
+                    const rowLocation = String(rowLower['location'] || rowLower['lokasi'] || rowLower['branch'] || '').trim();
+                    news.push({ id: rowId++, date: formatToYYYYMMDD(rowLower['date']), group: groupSelect, brand: dBrand, platform: String(rowLower['platform'] || "SHOPEE").toUpperCase().trim(), host: dHost, time: String(rowLower['ls time'] || rowLower['time'] || "00:00").split(/[-/]/)[0].trim(), duration: extractDuration(rowLower['duration'] || "60"), studio: formatStudio(rowLower['studio'] || "STD-1"), location: rowLocation, delay: 0, statusOverride: "AUTO", note: "", streamLink: "" });
+                });
+                if(news.length > 0) {
+                    if(confirm(`Membaca ${news.length} jadwal untuk ${groupSelect}. Import sekarang?`)) {
+                        schedules = [...schedules, ...news];
+                        db.ref('fids_data').set(JSON.stringify(schedules)).then(() => {
+                            triggerOrcaAutoSync(news, `Import XLSX ${groupSelect}`);
+                        });
+                        alert("Import Sukses!");
+                    }
+                }
+            }; reader.readAsArrayBuffer(file); e.target.value = '';
+        }
+
+        // === ADVANCED SYNC (OCR & RECKITT EXCEL LOGIC) ===
+        let reckittExtractedData = [];
+        let reckittUniqueBrands = [];
+
+        document.getElementById('reckittExcelFile').addEventListener('change', function(e) {
+            const file = e.target.files[0]; if (!file) return;
+            const statusMsg = document.getElementById('ocrStatusMsg');
+            statusMsg.innerText = "Membedah struktur Excel Horizontal..."; statusMsg.className = "mt-4 text-center text-sm font-bold text-yellow-400";
+            const reader = new FileReader();
+            reader.onload = function(evt) {
+                const data = new Uint8Array(evt.target.result); const workbook = XLSX.read(data, {type: 'array', cellDates: true});
+                const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], {header: 1, raw: false});
+                processReckittExcel(rows);
+            }; reader.readAsArrayBuffer(file); e.target.value = '';
+        });
+
+        function processReckittExcel(rows) {
+            let headerRowIdx = -1;
+            for (let i = 0; i < Math.min(10, rows.length); i++) { if (rows[i] && rows[i][0] === "Store" && rows[i][1] === "Hours") { headerRowIdx = i; break; } }
+            if (headerRowIdx === -1) { alert("Format Excel ditolak! Pastikan ada kolom 'Store' dan 'Hours'."); return; }
+
+            const dateRow = rows[headerRowIdx - 1]; let dateMap = {};
+            for (let c = 3; c < dateRow.length; c++) {
+                let rawDate = dateRow[c];
+                if (rawDate) {
+                    let dStr = "";
+                    if (rawDate instanceof Date) { dStr = `${rawDate.getFullYear()}-${String(rawDate.getMonth() + 1).padStart(2, '0')}-${String(rawDate.getDate()).padStart(2, '0')}`; } 
+                    else if (typeof rawDate === 'string') {
+                        const parts = rawDate.split('-');
+                        if (parts.length === 2) { const months = { "Jan":"01", "Feb":"02", "Mar":"03", "Apr":"04", "May":"05", "Jun":"06", "Jul":"07", "Aug":"08", "Sep":"09", "Oct":"10", "Nov":"11", "Dec":"12" }; dStr = `${new Date().getFullYear()}-${months[parts[1]] || "01"}-${parts[0].padStart(2, '0')}`; } 
+                        else { let pd = new Date(rawDate); if (!isNaN(pd)) dStr = `${pd.getFullYear()}-${String(pd.getMonth()+1).padStart(2,'0')}-${String(pd.getDate()).padStart(2,'0')}`; else dStr = rawDate; }
+                    }
+                    dateMap[c] = dStr;
+                }
+            }
+
+            let currentBrand = ""; reckittExtractedData = [];
+            for (let i = headerRowIdx + 1; i < rows.length; i++) {
+                const row = rows[i]; if (!row || row.length === 0) continue;
+                if (row[0] && String(row[0]).trim() !== "") { currentBrand = String(row[0]).trim(); }
+                const hoursRaw = row[1]; const durRaw = row[2];
+                if (!hoursRaw || !durRaw || !currentBrand) continue;
+
+                let timeStart = String(hoursRaw).split('-')[0].trim().replace('.', ':'); if(timeStart.length === 4) timeStart = "0" + timeStart;
+                let durMin = parseInt(durRaw) * 60; if (isNaN(durMin)) continue;
+
+                for (let c = 3; c < row.length; c++) {
+                    if (dateMap[c] && row[c] && String(row[c]).trim() !== "") { reckittExtractedData.push({ date: dateMap[c], time: timeStart, duration: durMin, brand: currentBrand, host: String(row[c]).trim() }); }
+                }
+            }
+            renderReckittPreviewTable();
+        }
+
+        document.getElementById('reckittImageFile').addEventListener('change', async function(e) {
+            const file = e.target.files[0]; if (!file) return;
+            const statusMsg = document.getElementById('ocrStatusMsg');
+            statusMsg.innerText = "AI sedang meninjau foto jadwal... Mohon tunggu."; statusMsg.className = "mt-4 text-center text-sm font-bold text-yellow-400";
+            try {
+                const { data: { text } } = await Tesseract.recognize(file, 'eng');
+                let placeholder = "// HAPUS TEKS INI, GANTI/RAPIKAN DENGAN JADWALMU\n// FORMAT: TANGGAL(YYYY-MM-DD), BRAND, HOST, JAM(HH:MM), DURASI(MNT)\n// CONTOH : 2026-06-03, DETTOL TIKTOK, RANI, 19:00, 120\n\n";
+                document.getElementById('ocrText').value = placeholder + text;
+                document.getElementById('ocrArea').style.display = 'block';
+                statusMsg.innerText = "Foto terbaca! Rapikan teks sebelum diubah menjadi tabel."; statusMsg.className = "mt-4 text-center text-sm font-bold text-green-400";
+            } catch (err) { statusMsg.innerText = "Gagal membaca foto: " + err.message; statusMsg.className = "mt-4 text-center text-sm font-bold text-red-400"; }
+            e.target.value = '';
+        });
+
+        function processOCRText() {
+            const lines = document.getElementById('ocrText').value.split('\n'); reckittExtractedData = [];
+            lines.forEach(line => {
+                if(line.trim() === '' || line.startsWith('//')) return;
+                const parts = line.split(/[,|\t]/).map(s => s.trim());
+                if(parts.length >= 4) { reckittExtractedData.push({ date: formatToYYYYMMDD(parts[0]), brand: parts[1], host: parts[2], time: parts[3].replace('.', ':'), duration: parts[4] ? parseInt(parts[4]) : 60 }); }
+            });
+            if(reckittExtractedData.length > 0) { document.getElementById('ocrArea').style.display = 'none'; renderReckittPreviewTable(); } 
+            else { alert("Tidak ada data valid terbaca. Pastikan memisahkan kolom dengan koma atau tanda (|)."); }
+        }
+
+        function renderReckittPreviewTable() {
+            let html = '';
+            reckittExtractedData.forEach((d, idx) => {
+                html += `<tr id="reckitt-row-${idx}">
+                    <td class="p-1 border-b border-slate-700"><input type="text" id="rpt-date-${idx}" value="${d.date}" class="w-24 bg-transparent border-none outline-none focus:bg-slate-700 p-1 rounded text-white"></td>
+                    <td class="p-1 border-b border-slate-700"><input type="text" id="rpt-time-${idx}" value="${d.time}" class="w-16 bg-transparent border-none outline-none focus:bg-slate-700 p-1 rounded text-white"></td>
+                    <td class="p-1 border-b border-slate-700"><input type="text" id="rpt-brand-${idx}" value="${d.brand}" class="w-32 bg-transparent border-none outline-none focus:bg-slate-700 p-1 rounded text-white"></td>
+                    <td class="p-1 border-b border-slate-700"><input type="text" id="rpt-host-${idx}" value="${d.host}" class="w-24 bg-transparent border-none outline-none focus:bg-slate-700 p-1 rounded text-white"></td>
+                    <td class="p-1 border-b border-slate-700"><input type="number" id="rpt-dur-${idx}" value="${d.duration}" class="w-16 bg-transparent border-none outline-none focus:bg-slate-700 p-1 rounded text-white"></td>
+                    <td class="p-1 border-b border-slate-700 text-center"><button type="button" onclick="document.getElementById('reckitt-row-${idx}').remove()" class="bg-red-600 hover:bg-red-500 text-white px-2 py-0.5 rounded text-xs">X</button></td>
+                </tr>`;
+            });
+            document.getElementById('previewBody').innerHTML = html;
+            document.getElementById('previewArea').style.display = 'block'; document.getElementById('mappingArea').style.display = 'none'; 
+            document.getElementById('ocrStatusMsg').innerText = "Data diekstrak! Cek tabel & klik sel untuk mengedit typo."; document.getElementById('ocrStatusMsg').className = "mt-4 text-center text-sm font-bold text-green-400";
+        }
+
+        function confirmReckittPreviewData() {
+            let finalData = []; let brandSet = new Set();
+            reckittExtractedData.forEach((_, idx) => {
+                if(document.getElementById(`reckitt-row-${idx}`)) {
+                    let eDate = document.getElementById(`rpt-date-${idx}`).value.trim(); let eTime = document.getElementById(`rpt-time-${idx}`).value.trim(); let eBrand = document.getElementById(`rpt-brand-${idx}`).value.trim(); let eHost = document.getElementById(`rpt-host-${idx}`).value.trim(); let eDur = parseInt(document.getElementById(`rpt-dur-${idx}`).value) || 60;
+                    if (eBrand && eTime && eDate) { finalData.push({ date: eDate, time: eTime, brand: eBrand, host: eHost, duration: eDur }); brandSet.add(eBrand); }
+                }
+            });
+            if(finalData.length === 0) return alert("Tabel kosong!");
+            reckittExtractedData = finalData; reckittUniqueBrands = Array.from(brandSet);
+            document.getElementById('previewArea').style.display = 'none'; renderReckittMappingUI();
+        }
+
+        function renderReckittMappingUI() {
+            let html = ''; const stds = ["STD-3", "STD-4", "STD-5", "STD-6", "STD-7", "STD-9"];
+            reckittUniqueBrands.forEach((b, index) => {
+                let options = stds.map(s => `<option value="${s}">${s}</option>`).join('');
+                options = options.replace(`value="${stds[index % stds.length]}"`, `value="${stds[index % stds.length]}" selected`);
+                html += `<div class="flex justify-between items-center mb-2 border-b border-slate-700 pb-2"><strong class="text-white text-sm uppercase">${b}</strong><select id="map-${index}" class="bg-slate-900 border border-slate-600 rounded p-1 text-white text-sm">${options}</select></div>`;
+            });
+            document.getElementById('brandList').innerHTML = html;
+            document.getElementById('mappingArea').style.display = 'block'; document.getElementById('ocrStatusMsg').innerText = "Pastikan Studio sudah dipetakan dengan benar!";
+        }
+
+        function pushReckittToFirebase() {
+            const targetGroup = document.getElementById('targetGroup').value; 
+            let newSchedules = [];
+            reckittUniqueBrands.forEach((b, index) => {
+                const studio = document.getElementById('map-' + index).value;
+                let platformDetect = "Live"; if(b.toLowerCase().includes('shopee')) platformDetect = "SHOPEE"; if(b.toLowerCase().includes('tiktok')) platformDetect = "TIKTOK";
+                reckittExtractedData.filter(d => d.brand === b).forEach((d, idIndex) => {
+                    newSchedules.push({ id: Date.now() + Math.floor(Math.random() * 10000) + idIndex, date: d.date, time: d.time, actualTime: d.time, diff: 0, duration: d.duration, brand: d.brand, host: d.host, studio: studio, group: targetGroup, statusOverride: "AUTO", platform: platformDetect, streamLink: "", note: "", delay: 0 });
+                });
+            });
+            schedules = schedules.concat(newSchedules);
+            db.ref('fids_data').set(JSON.stringify(schedules)).then(() => {
+                document.getElementById('mappingArea').style.display = 'none';
+                document.getElementById('ocrStatusMsg').className = "mt-4 text-center text-sm font-bold text-green-400";
+                document.getElementById('ocrStatusMsg').innerText = `✅ JADWAL BERHASIL DITAMBAHKAN! CEK TAB ${targetGroup}.`;
+                renderAdminLists();
+                triggerOrcaAutoSync(newSchedules, `Advanced Sync ${targetGroup}`);
+            }).catch(err => { document.getElementById('ocrStatusMsg').innerText = "❌ ERROR: " + err.message; });
+        }
+
+        // === ORCA MASTER CONTROL AUTO-SYNC BRIDGE HOOKS ===
+        function setOrcaSyncStatus(message, tone = 'info') {
+            const el = document.getElementById('orca-sync-status');
+            if (!el) return;
+            const toneClass = tone === 'success'
+                ? 'text-emerald-300'
+                : tone === 'error'
+                ? 'text-rose-300'
+                : tone === 'warn'
+                ? 'text-amber-300'
+                : 'text-slate-300';
+            el.className = `text-[11px] mt-1 ${toneClass}`;
+            el.innerText = message;
+        }
+
+        function initOrcaSyncControls() {
+            const bridge = window.McrOrcaSync;
+            if (!bridge) return;
+            const branchSel = document.getElementById('orca-target-branch');
+            const autoChk = document.getElementById('orca-auto-sync-toggle');
+            const settings = bridge.getSettings();
+            if (branchSel) {
+                const branches = bridge.getBranches();
+                branchSel.innerHTML = branches
+                    .map(b => `<option value="${b.name}">${b.name} (${b.suffix})</option>`)
+                    .join('');
+                branchSel.value = settings.branch;
+            }
+            if (autoChk) autoChk.checked = settings.autoSync;
+        }
+
+        function onOrcaSyncConfigChange() {
+            const bridge = window.McrOrcaSync;
+            if (!bridge) return;
+            const branchSel = document.getElementById('orca-target-branch');
+            const autoChk = document.getElementById('orca-auto-sync-toggle');
+            const saved = bridge.saveSettings({
+                branch: branchSel ? branchSel.value : undefined,
+                autoSync: autoChk ? autoChk.checked : undefined,
+            });
+            setOrcaSyncStatus(
+                saved.autoSync
+                    ? `Auto-Sync aktif → Branch ${saved.branch} (non-destruktif).`
+                    : `Auto-Sync nonaktif — perubahan hanya disimpan ke MCR.`,
+                saved.autoSync ? 'info' : 'warn'
+            );
+        }
+
+        async function triggerOrcaAutoSync(items, label = 'Upload') {
+            const bridge = window.McrOrcaSync;
+            if (!bridge) return;
+            const settings = bridge.getSettings();
+            if (!settings.autoSync) {
+                setOrcaSyncStatus(`Disimpan ke MCR (Auto-Sync ORCA nonaktif).`, 'warn');
+                return;
+            }
+            if (!Array.isArray(items) || items.length === 0) return;
+
+            setOrcaSyncStatus(`⏳ Menyinkronkan ${items.length} jadwal (${label}) ke ORCA [${settings.branch}]...`, 'info');
+            try {
+                const res = await bridge.syncSchedules(items, { branch: settings.branch });
+                setOrcaSyncStatus(
+                    `✅ ORCA Sync (${label}): +${res.added} baru, ${res.updated} update, ${res.unchanged} sama (data ORCA lain tetap aman).`,
+                    'success'
+                );
+            } catch (err) {
+                console.error('[MCR->ORCA Sync Error]', err);
+                setOrcaSyncStatus(`⚠️ Tersimpan di MCR, namun sync ORCA gagal: ${err?.message || err}`, 'error');
+            }
+        }
+
+        async function triggerOrcaDeleteSingle(mcrId, item) {
+            const bridge = window.McrOrcaSync;
+            if (!bridge || !bridge.getSettings().autoSync) return;
+            try {
+                const res = await bridge.deleteSyncedSchedule(mcrId, item);
+                if (res.deleted > 0) {
+                    setOrcaSyncStatus(`✅ 1 jadwal hasil sync MCR ikut dihapus di ORCA Master Control.`, 'success');
+                }
+            } catch (err) {
+                console.warn('[MCR->ORCA Delete Sync Error]', err);
+            }
+        }
+
+        async function triggerOrcaClearGroup(group) {
+            const bridge = window.McrOrcaSync;
+            if (!bridge || !bridge.getSettings().autoSync) return;
+            const settings = bridge.getSettings();
+            try {
+                const res = await bridge.clearSyncedGroup(group, { branch: settings.branch });
+                setOrcaSyncStatus(
+                    `✅ ${res.deleted} jadwal hasil sync MCR (${group}/${settings.branch}) dibersihkan di ORCA (jadwal manual ORCA tetap utuh).`,
+                    'success'
+                );
+            } catch (err) {
+                console.warn('[MCR->ORCA Clear Sync Error]', err);
+            }
+        }
+
+        async function manualSyncAllToOrca() {
+            const bridge = window.McrOrcaSync;
+            if (!bridge) return alert('Modul sync ORCA belum siap. Muat ulang halaman.');
+            if (!Array.isArray(schedules) || schedules.length === 0) {
+                return alert('Tidak ada jadwal di MCR untuk disinkronkan.');
+            }
+            const settings = bridge.getSettings();
+            const ok = confirm(
+                `Sinkronkan ${schedules.length} jadwal MCR ke ORCA Master Control (Branch: ${settings.branch})?\n\nMode aman (upsert): hanya menambah/memperbarui jadwal yang cocok tanpa menghapus jadwal lama di ORCA.`
+            );
+            if (!ok) return;
+
+            const btn = document.getElementById('btn-orca-manual-sync');
+            if (btn) btn.disabled = true;
+            setOrcaSyncStatus(`⏳ Menyinkronkan ${schedules.length} jadwal ke ORCA [${settings.branch}]...`, 'info');
+            try {
+                const res = await bridge.syncSchedules(schedules, { branch: settings.branch });
+                setOrcaSyncStatus(
+                    `✅ Sync Manual selesai: +${res.added} baru, ${res.updated} update, ${res.unchanged} sama, ${res.skipped} dilewati.`,
+                    'success'
+                );
+            } catch (err) {
+                console.error('[MCR->ORCA Manual Sync Error]', err);
+                setOrcaSyncStatus(`❌ Gagal sync ke ORCA: ${err?.message || err}`, 'error');
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        window.addEventListener('mcr-orca-sync-ready', initOrcaSyncControls);
+        if (window.McrOrcaSync) initOrcaSyncControls();
+
+        // === FULLSCREEN LOGIC (DENGAN DUKUNGAN SAFARI/MAC) ===
+        function toggleFullscreen() {
+            const doc = window.document;
+            const docEl = doc.documentElement;
+
+            const requestFullScreen = docEl.requestFullscreen || docEl.mozRequestFullScreen || docEl.webkitRequestFullScreen || docEl.msRequestFullscreen;
+            const cancelFullScreen = doc.exitFullscreen || doc.mozCancelFullScreen || doc.webkitExitFullscreen || doc.msExitFullscreen;
+
+            if (!doc.fullscreenElement && !doc.mozFullScreenElement && !doc.webkitFullscreenElement && !doc.msFullscreenElement) {
+                requestFullScreen.call(docEl);
+            }
+            else {
+                cancelFullScreen.call(doc);
+            }
+        }
+    </script>
+    <script type="module" src="../assets/js/modules/mcr-orca-sync.js"></script>
+</body>
+</html>

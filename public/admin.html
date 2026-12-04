@@ -10,22 +10,38 @@
     <!-- Bootstrap 5 CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="assets/css/style.css?v=5">
+    <link rel="stylesheet" href="assets/css/style.css?v=6">
     <script src="https://unpkg.com/lucide@latest"></script>
     
     <!-- SheetJS for Excel Parsing -->
     <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
+    <script src="assets/js/nav-back.js"></script>
 </head>
 <body class="d-flex flex-column vh-100">
 
     <!-- Navbar -->
     <nav class="navbar navbar-expand-lg navbar-dark bg-dark py-2 px-4 shadow-sm">
         <div class="container-fluid px-0">
-            <a class="navbar-brand d-flex align-items-center gap-2 fs-6 fw-semibold text-white" href="index.html">
-                <i data-lucide="shield-check" class="text-white"></i> ORCA <span class="text-secondary fw-normal px-2">|</span> Master Control
-            </a>
+            <div class="d-flex align-items-center gap-2">
+                <button type="button" onclick="orbizGoBack('index.html')" class="btn btn-outline-light btn-sm d-inline-flex align-items-center gap-1" title="Kembali ke halaman sebelumnya">
+                    <i data-lucide="arrow-left" style="width: 14px; height: 14px;"></i>
+                    <span class="d-none d-sm-inline">Back</span>
+                </button>
+                <a class="navbar-brand d-flex align-items-center gap-2 fs-6 fw-semibold text-white mb-0 ms-1" href="index.html">
+                    <i data-lucide="shield-check" class="text-white"></i> ORCA <span class="text-secondary fw-normal px-2">|</span> Master Control
+                </a>
+            </div>
             
-            <div class="ms-auto d-flex align-items-center gap-3">
+            <div class="ms-auto d-flex align-items-center gap-2 gap-md-3 flex-wrap">
+                <a href="index.html" class="btn btn-outline-light btn-sm d-inline-flex align-items-center gap-1" title="Kembali ke Portal Utama">
+                    <i data-lucide="layout-grid" style="width: 14px;"></i> Portal
+                </a>
+                <a href="data-management.html" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1" title="Buka Management Data">
+                    <i data-lucide="database" style="width: 14px;"></i> Management Data
+                </a>
+                <a href="mcr/" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1" title="Buka Live Departure Schedule & Upload MCR">
+                    <i data-lucide="tv" style="width: 14px;"></i> MCR
+                </a>
                 <span class="text-secondary small">Logged in as <strong class="text-white" id="nav-user">...</strong></span>
                 <button id="btn-logout" class="btn btn-outline-secondary btn-sm">Logout</button>
             </div>
@@ -103,13 +119,27 @@
                         <input type="file" id="excel-file" accept=".xlsx, .xls, .csv" class="d-none">
                     </div>
                     
-                    <div class="d-flex justify-content-end gap-2">
-                        <button id="btn-clear-schedule" class="btn btn-outline-danger btn-sm d-none d-flex align-items-center gap-2">
-                            <i data-lucide="trash" class="icon-sm"></i> Clear Database
-                        </button>
-                        <button id="btn-save-schedule" class="btn btn-primary btn-sm d-none d-flex align-items-center gap-2">
-                            <i data-lucide="save" class="icon-sm"></i> Save Changes to Database
-                        </button>
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+                        <div class="d-flex flex-wrap align-items-center gap-3">
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" role="switch" id="orca-to-mcr-autosync" checked>
+                                <label class="form-check-label small text-light" for="orca-to-mcr-autosync">
+                                    Auto-Sync ke MCR <span class="badge bg-success-subtle text-success border border-success-subtle ms-1">Safe Upsert</span>
+                                </label>
+                            </div>
+                            <span id="orca-mcr-sync-status" class="small text-secondary">Siap — simpan jadwal di ORCA otomatis tersinkron ke MCR tanpa menghapus jadwal MCR lain.</span>
+                        </div>
+                        <div class="d-flex flex-wrap justify-content-end gap-2">
+                            <button id="btn-sync-to-mcr" class="btn btn-outline-warning btn-sm d-none d-flex align-items-center gap-2" title="Sinkronkan tabel saat ini ke MCR (Live Departure Schedule) tanpa menghapus jadwal MCR lain">
+                                <i data-lucide="refresh-cw" class="icon-sm"></i> Sync ke MCR
+                            </button>
+                            <button id="btn-clear-schedule" class="btn btn-outline-danger btn-sm d-none d-flex align-items-center gap-2">
+                                <i data-lucide="trash" class="icon-sm"></i> Clear Database
+                            </button>
+                            <button id="btn-save-schedule" class="btn btn-primary btn-sm d-none d-flex align-items-center gap-2">
+                                <i data-lucide="save" class="icon-sm"></i> Save Changes to Database
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -159,8 +189,28 @@
 
     <!-- Bootstrap Bundle JS -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" integrity="sha384-C6RzsynM9kWDrMNeT87bh95OGNyZPhcTNXj1NW7RuBCsyN/o0jlpcV8Qyq46cDfL" crossorigin="anonymous"></script>
-    <script>try { lucide.createIcons(); } catch(e) { console.warn(e); }</script>
-    <script type="module" src="assets/js/admin.js?v=7"></script>
+    <script>
+        try { lucide.createIcons(); } catch(e) { console.warn(e); }
+        (function () {
+            const params = new URLSearchParams(window.location.search);
+            const embed = params.get('embed');
+            if (embed) {
+                document.body.classList.add('embed-mode');
+            }
+            if (embed === 'upload' || window.location.hash === '#upload') {
+                const uploadBtn = document.getElementById('upload-tab');
+                if (uploadBtn && window.bootstrap?.Tab) {
+                    new bootstrap.Tab(uploadBtn).show();
+                } else {
+                    document.getElementById('tab-cc')?.classList.remove('show', 'active');
+                    document.getElementById('tab-upload')?.classList.add('show', 'active');
+                    document.getElementById('cc-tab')?.classList.remove('active');
+                    uploadBtn?.classList.add('active');
+                }
+            }
+        })();
+    </script>
+    <script type="module" src="assets/js/admin.js?v=8"></script>
     <script>
         document.getElementById('btn-logout').addEventListener('click', () => {
             sessionStorage.removeItem('orca_auth');

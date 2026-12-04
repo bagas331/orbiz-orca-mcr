@@ -48,15 +48,34 @@
     </style>
     <link rel="stylesheet" href="assets/css/style.css?v=5">
     <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="assets/js/nav-back.js"></script>
 </head>
 <body class="d-flex flex-column min-vh-100">
 
     <nav class="navbar navbar-expand-lg py-3 px-4">
         <div class="container-fluid">
-            <a class="navbar-brand d-flex align-items-center gap-2 fs-5 fw-semibold text-white" href="index.html">
-                <i data-lucide="shield-check" class="text-white"></i> ORCA <span class="text-secondary fw-normal px-2">|</span> SUPERADMIN
-            </a>
-            <div class="ms-auto d-flex align-items-center gap-3">
+            <div class="d-flex align-items-center gap-2">
+                <button type="button" onclick="orbizGoBack('index.html')" class="btn btn-outline-light btn-sm d-inline-flex align-items-center gap-1" title="Kembali ke halaman sebelumnya">
+                    <i data-lucide="arrow-left" style="width: 14px; height: 14px;"></i>
+                    <span class="d-none d-sm-inline">Back</span>
+                </button>
+                <a class="navbar-brand d-flex align-items-center gap-2 fs-5 fw-semibold text-white mb-0 ms-1" href="index.html">
+                    <i data-lucide="shield-check" class="text-white"></i> ORCA <span class="text-secondary fw-normal px-2">|</span> SUPERADMIN
+                </a>
+            </div>
+            <div class="ms-auto d-flex align-items-center gap-2 gap-md-3 flex-wrap">
+                <a href="index.html" class="btn btn-outline-light btn-sm d-inline-flex align-items-center gap-2">
+                    <i data-lucide="layout-grid" style="width: 14px;"></i> Portal
+                </a>
+                <a href="data-management.html" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-2">
+                    <i data-lucide="database" style="width: 14px;"></i> Management Data
+                </a>
+                <a href="mcr/" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-2">
+                    <i data-lucide="tv" style="width: 14px;"></i> MCR
+                </a>
+                <a href="sheets-sync.html" class="btn btn-outline-success btn-sm d-inline-flex align-items-center gap-2">
+                    <i data-lucide="sheet" style="width: 14px;"></i> Sheet Tracker Sync
+                </a>
                 <span class="text-secondary small">Logged in as <strong class="text-white" id="display-user">...</strong></span>
                 <button id="btn-logout" class="btn btn-outline-secondary btn-sm">Logout</button>
             </div>
@@ -287,6 +306,6 @@
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
     <script src="https://cdn.jsdelivr.net/npm/tom-select@2.2.2/dist/js/tom-select.complete.min.js"></script>
     <script>try { lucide.createIcons(); } catch(e) { console.warn(e); }</script>
-    <script type="module" src="assets/js/superadmin.js?v=6"></script>
+    <script type="module" src="assets/js/superadmin.js?v=7"></script>
 </body>
 </html>

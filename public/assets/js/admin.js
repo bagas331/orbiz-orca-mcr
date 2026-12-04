@@ -8,6 +8,12 @@
 
 import { uploadSchedule, getSchedule, subscribeToStudioStatus, subscribeToBranchConfig } from "./modules/firebase-db.js";
 import { BRANCHES, getBranch, populateBranchSelect, populateOrgSelect, applyBranchCounts } from "./modules/config.js";
+import {
+    getOrcaToMcrAutoSyncEnabled,
+    setOrcaToMcrAutoSyncEnabled,
+    syncOrcaSchedulesToMcr,
+    clearOrcaSyncedSchedulesFromMcr,
+} from "./modules/orca-mcr-sync.js";
 
 // Check Auth
 const authData = JSON.parse(sessionStorage.getItem('orca_auth'));
@@ -20,8 +26,37 @@ const fileInput = document.getElementById('excel-file');
 const tbody = document.getElementById('schedule-body');
 const btnSave = document.getElementById('btn-save-schedule');
 const btnClear = document.getElementById('btn-clear-schedule');
+const btnSyncToMcr = document.getElementById('btn-sync-to-mcr');
+const chkMcrAutoSync = document.getElementById('orca-to-mcr-autosync');
+const mcrSyncStatusEl = document.getElementById('orca-mcr-sync-status');
 const adminBranch = document.getElementById('admin-branch');
 const adminOrganization = document.getElementById('admin-organization');
+
+function setMcrSyncStatus(message, tone = 'secondary') {
+    if (!mcrSyncStatusEl) return;
+    const toneClass = tone === 'success'
+        ? 'text-success'
+        : tone === 'danger'
+        ? 'text-danger'
+        : tone === 'warning'
+        ? 'text-warning'
+        : 'text-secondary';
+    mcrSyncStatusEl.className = `small ${toneClass}`;
+    mcrSyncStatusEl.textContent = message;
+}
+
+if (chkMcrAutoSync) {
+    chkMcrAutoSync.checked = getOrcaToMcrAutoSyncEnabled();
+    chkMcrAutoSync.addEventListener('change', () => {
+        const enabled = setOrcaToMcrAutoSyncEnabled(chkMcrAutoSync.checked);
+        setMcrSyncStatus(
+            enabled
+                ? 'Auto-Sync ke MCR aktif (non-destruktif).'
+                : 'Auto-Sync ke MCR nonaktif — perubahan hanya disimpan ke ORCA.',
+            enabled ? 'secondary' : 'warning'
+        );
+    });
+}
 
 // Populate branch & org dropdowns from config
 populateBranchSelect(adminBranch);
@@ -43,9 +78,11 @@ async function loadSchedule() {
         if (scheduleData.length > 0) {
             btnSave.classList.remove('d-none');
             btnClear.classList.remove('d-none');
+            if (btnSyncToMcr) btnSyncToMcr.classList.remove('d-none');
         } else {
             btnSave.classList.add('d-none');
             btnClear.classList.add('d-none');
+            if (btnSyncToMcr) btnSyncToMcr.classList.add('d-none');
         }
         // Always show Add Schedule button
         document.getElementById('btn-add-schedule').classList.remove('d-none');
@@ -118,6 +155,7 @@ fileInput.addEventListener('change', async (e) => {
     renderTable();
     btnSave.classList.remove('d-none');
     btnClear.classList.remove('d-none');
+    if (btnSyncToMcr) btnSyncToMcr.classList.remove('d-none');
     document.getElementById('btn-add-schedule').classList.remove('d-none');
     
     // Reset input
@@ -201,6 +239,7 @@ if (btnAddSchedule) {
         // Show save buttons if they were hidden
         btnSave.classList.remove('d-none');
         btnClear.classList.remove('d-none');
+        if (btnSyncToMcr) btnSyncToMcr.classList.remove('d-none');
         
         // Scroll to bottom
         tbody.lastElementChild.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -227,7 +266,27 @@ btnSave.addEventListener('click', async () => {
 
     try {
         await uploadSchedule(scheduleData, branch, organization);
-        
+
+        // Optional bidirectional safe upsert to MCR RTDB (`fids_data`)
+        if (getOrcaToMcrAutoSyncEnabled()) {
+            setMcrSyncStatus(`Menyinkronkan ${scheduleData.length} jadwal ke MCR...`, 'secondary');
+            try {
+                const mcrRes = await syncOrcaSchedulesToMcr(scheduleData, branch, organization);
+                setMcrSyncStatus(
+                    `MCR Sync selesai: +${mcrRes.added} baru, ${mcrRes.updated} update, ${mcrRes.unchanged} sama (jadwal MCR lain tetap aman).`,
+                    'success'
+                );
+            } catch (mcrErr) {
+                console.error('[ORCA->MCR Sync Error]', mcrErr);
+                setMcrSyncStatus(
+                    `Tersimpan di ORCA, namun sync ke MCR gagal: ${mcrErr?.message || mcrErr}`,
+                    'danger'
+                );
+            }
+        } else {
+            setMcrSyncStatus('Tersimpan di ORCA (Auto-Sync ke MCR nonaktif).', 'warning');
+        }
+
         btnSave.innerHTML = `<i data-lucide="check"></i> Saved ${branch} (${organization}) to Cloud!`;
         btnSave.classList.replace('btn-primary', 'btn-success');
         try { lucide.createIcons(); } catch(e) { console.warn(e); }
@@ -252,15 +311,57 @@ btnClear.addEventListener('click', async () => {
     if (confirm(`Are you sure you want to clear the entire schedule for ${branch} (${organization}) from the cloud?`)) {
         try {
             await uploadSchedule([], branch, organization); // empty array to clear
+            if (getOrcaToMcrAutoSyncEnabled()) {
+                try {
+                    const clr = await clearOrcaSyncedSchedulesFromMcr(branch, organization);
+                    setMcrSyncStatus(
+                        `${clr.removed} jadwal hasil sync ORCA dibersihkan di MCR (jadwal manual MCR tetap utuh).`,
+                        'success'
+                    );
+                } catch (mcrErr) {
+                    console.warn('[ORCA->MCR Clear Sync Error]', mcrErr);
+                }
+            }
             scheduleData = [];
             renderTable();
             btnSave.classList.add('d-none');
             btnClear.classList.add('d-none');
+            if (btnSyncToMcr) btnSyncToMcr.classList.add('d-none');
         } catch (e) {
             alert("Error clearing Firebase: " + e.message);
         }
     }
 });
+
+// Manual Sync to MCR (non-destructive)
+if (btnSyncToMcr) {
+    btnSyncToMcr.addEventListener('click', async () => {
+        if (!Array.isArray(scheduleData) || scheduleData.length === 0) {
+            return alert('Tidak ada jadwal pada tabel untuk disinkronkan ke MCR.');
+        }
+        const branch = adminBranch.value;
+        const organization = adminOrganization.value;
+        const ok = confirm(
+            `Sinkronkan ${scheduleData.length} jadwal (${branch} / ${organization}) ke MCR Live Departure Schedule?\n\nMode aman (upsert): hanya menambah/memperbarui slot yang cocok tanpa menghapus jadwal MCR lain.`
+        );
+        if (!ok) return;
+
+        btnSyncToMcr.disabled = true;
+        setMcrSyncStatus(`Menyinkronkan ${scheduleData.length} jadwal ke MCR...`, 'secondary');
+        try {
+            const res = await syncOrcaSchedulesToMcr(scheduleData, branch, organization);
+            setMcrSyncStatus(
+                `Sync Manual ke MCR selesai: +${res.added} baru, ${res.updated} update, ${res.unchanged} sama.`,
+                'success'
+            );
+        } catch (err) {
+            console.error('[ORCA->MCR Manual Sync Error]', err);
+            setMcrSyncStatus(`Gagal sync ke MCR: ${err?.message || err}`, 'danger');
+        } finally {
+            btnSyncToMcr.disabled = false;
+        }
+    });
+}
 
 // ==========================================
 // COMMAND CENTER LOGIC

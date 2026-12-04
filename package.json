@@ -1,0 +1,18 @@
+{
+  "name": "ai-monitoring-orca",
+  "version": "1.0.0",
+  "description": "ORCA - Real-time AI Host Monitoring System",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "keywords": [
+    "orca",
+    "ai-monitoring",
+    "host-monitoring"
+  ],
+  "author": "Jaksa Setia Alam",
+  "license": "ISC"
+}
+

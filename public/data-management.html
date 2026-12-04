@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="id" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Management Data — Pusat Upload Schedule (sinkron 2 arah ORCA & MCR) dan ORCA Sheet Tracker Sync.">
+    <title>ORBIZ | Management Data</title>
+    <link rel="icon" type="image/png" href="assets/images/orbizlogo.png">
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="assets/css/style.css?v=6">
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="assets/js/nav-back.js"></script>
+</head>
+<body class="d-flex flex-column vh-100 overflow-hidden">
+
+    <!-- Navbar -->
+    <nav class="navbar navbar-expand-lg navbar-dark py-2 px-4 flex-shrink-0">
+        <div class="container-fluid px-0">
+            <div class="d-flex align-items-center gap-2">
+                <button type="button" onclick="orbizGoBack('index.html')" class="btn btn-outline-light btn-sm d-inline-flex align-items-center gap-1" title="Kembali ke halaman sebelumnya">
+                    <i data-lucide="arrow-left" style="width: 14px; height: 14px;"></i>
+                    <span class="d-none d-sm-inline">Back</span>
+                </button>
+                <a class="navbar-brand d-flex align-items-center gap-2 fs-6 fw-semibold text-white mb-0 ms-1" href="index.html">
+                    <img src="assets/images/orbizlogo.png" alt="ORBIZ" width="22" height="22" class="rounded-1">
+                    <span>ORBIZ</span>
+                    <span class="text-secondary fw-normal px-1">|</span>
+                    <span>Management Data</span>
+                </a>
+            </div>
+
+            <div class="ms-auto d-flex align-items-center gap-2 gap-md-3 flex-wrap">
+                <a href="index.html" class="btn btn-outline-light btn-sm d-inline-flex align-items-center gap-1">
+                    <i data-lucide="layout-grid" style="width: 14px; height: 14px;"></i>
+                    <span>Portal</span>
+                </a>
+                <a href="monitor.html" class="btn btn-outline-secondary btn-sm d-none d-md-inline-flex align-items-center gap-1">
+                    <i data-lucide="video" style="width: 14px; height: 14px;"></i>
+                    <span>AI Monitor</span>
+                </a>
+                <a href="mcr/" class="btn btn-outline-secondary btn-sm d-none d-md-inline-flex align-items-center gap-1">
+                    <i data-lucide="tv" style="width: 14px; height: 14px;"></i>
+                    <span>MCR</span>
+                </a>
+                <span class="text-secondary small d-none d-sm-inline">
+                    <strong class="text-white" id="dm-user">...</strong>
+                    <span class="badge bg-secondary ms-1 text-uppercase" id="dm-role" style="font-size: 0.65rem;"></span>
+                </span>
+                <button id="btn-logout" type="button" class="btn btn-outline-secondary btn-sm">Logout</button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Sub-Navigation Tabs Bar -->
+    <div class="px-4 flex-shrink-0" style="background-color: var(--theme-surface); border-bottom: 1px solid var(--theme-border);">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <ul class="nav dm-tabs border-bottom-0" id="dmTabs" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <button
+                        class="nav-link active d-inline-flex align-items-center gap-2"
+                        id="tab-btn-schedule"
+                        data-tab="schedule"
+                        type="button"
+                        role="tab"
+                        aria-selected="true"
+                    >
+                        <i data-lucide="upload-cloud" style="width: 16px; height: 16px;"></i>
+                        <span>Upload Schedule</span>
+                    </button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button
+                        class="nav-link d-inline-flex align-items-center gap-2"
+                        id="tab-btn-sheets"
+                        data-tab="sheets-sync"
+                        type="button"
+                        role="tab"
+                        aria-selected="false"
+                    >
+                        <i data-lucide="sheet" style="width: 16px; height: 16px;"></i>
+                        <span>ORCA Sheet Tracker Sync</span>
+                    </button>
+                </li>
+            </ul>
+
+            <div class="d-flex align-items-center gap-2 py-2">
+                <a id="dm-open-standalone" href="admin.html#upload" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" style="font-size: 0.76rem;">
+                    <i data-lucide="external-link" style="width: 13px; height: 13px;"></i>
+                    <span>Buka Penuh</span>
+                </a>
+                <a href="mcr/" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" style="font-size: 0.76rem;" title="Upload jadwal via OCR / Excel horizontal di MCR Admin (Ctrl+Shift+A)">
+                    <i data-lucide="scan-line" style="width: 13px; height: 13px;"></i>
+                    <span>MCR OCR Upload</span>
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Workspace Area -->
+    <main class="dm-frame-wrap">
+        <!-- Tab 1: Upload Schedule (reuses admin.html?embed=upload cleanly) -->
+        <iframe
+            id="frame-schedule"
+            class="dm-frame"
+            title="Upload Schedule (ORCA & MCR Sync)"
+            loading="eager"
+        ></iframe>
+
+        <!-- Tab 2: ORCA Sheet Tracker Sync (reuses sheets-sync.html?embed=sync cleanly) -->
+        <iframe
+            id="frame-sheets"
+            class="dm-frame d-none"
+            title="ORCA Sheet Tracker Sync"
+            loading="lazy"
+        ></iframe>
+
+        <!-- Restricted State when non-superadmin selects Sheet Tracker Sync -->
+        <div id="sheets-restricted" class="d-none h-100 align-items-center justify-content-center p-4">
+            <div class="card p-4 text-center" style="max-width: 440px;">
+                <div class="portal-icon-box mx-auto mb-3">
+                    <i data-lucide="shield-alert" class="text-secondary" style="width: 20px; height: 20px;"></i>
+                </div>
+                <h5 class="brand-font fw-semibold mb-2">Akses Khusus Superadmin</h5>
+                <p class="text-secondary small mb-3">
+                    Halaman <strong>ORCA Sheet Tracker Sync</strong> hanya dapat diakses oleh akun dengan role <code>superadmin</code>.
+                    Akun Anda saat ini tetap dapat menggunakan tab <strong>Upload Schedule</strong>.
+                </p>
+                <div class="d-flex justify-content-center gap-2">
+                    <button type="button" id="btn-back-to-schedule" class="btn btn-primary btn-sm">
+                        Kembali ke Upload Schedule
+                    </button>
+                    <a href="login.html?next=data-management.html%3Ftab%3Dsheets-sync" class="btn btn-outline-light btn-sm">
+                        Ganti Akun
+                    </a>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" integrity="sha384-C6RzsynM9kWDrMNeT87bh95OGNyZPhcTNXj1NW7RuBCsyN/o0jlpcV8Qyq46cDfL" crossorigin="anonymous"></script>
+    <script>try { lucide.createIcons(); } catch(e) { console.warn(e); }</script>
+    <script type="module" src="assets/js/data-management.js?v=1"></script>
+</body>
+</html>
