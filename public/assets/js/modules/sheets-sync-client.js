@@ -1,10 +1,9 @@
 /**
  * ================================================
- *  ORCA + MCR — Standalone Google Sheets Sync Client
- *  Sends ALL AI Monitoring ORCA data and ALL MCR Logs
- *  (synced via 7 keys: Brand, Location, Studio, Host,
- *   Tanggal, Jam, Platform) directly to Google Sheets
- *  via standalone Apps Script (orca-mcr-v1).
+ *  ORCA + MCR — Standalone Google Sheets Sync Client (orca-mcr-v2)
+ *  Sends ONE unified Live Streaming table (ORCA AI Monitoring +
+ *  synced MCR live logs joined by 7 keys: Brand, Location, Studio,
+ *  Host, Tanggal, Jam, Platform) directly to `LIVE_STREAMING_SYNC`.
  * ================================================
  */
 
@@ -12,8 +11,7 @@ import { normalizeOrcaSessionRecord } from './orca-mcr-log-sync.js';
 
 export const SHEETS_SYNC_CONFIG_KEY = 'orca_mcr_sheets_sync_config_v2';
 export const SHEETS_SYNC_STATUS_MAP_V2_KEY = 'orca_mcr_sheets_sync_status_map_v2';
-const SESSION_BATCH_LIMIT = 50;
-const MCR_BATCH_LIMIT = 100;
+const BATCH_LIMIT = 50;
 const REQUEST_TIMEOUT_MS = 120000;
 const targetKeyCache = new Map();
 
@@ -167,7 +165,7 @@ async function postToAppsScript(webhookUrl, payload) {
         return await res.json();
     } catch (err) {
         if (err && err.name === 'AbortError') {
-            throw new Error('Request ke Google Apps Script timeout (120 detik). Coba perkecil filter tanggal atau kirim per halaman.');
+            throw new Error('Request ke Google Apps Script timeout (120 detik). Coba perkecil filter tanggal atau pilih sebagian baris.');
         }
         throw err;
     } finally {
@@ -184,19 +182,19 @@ export async function pingSheetsWebhook(webhookUrl) {
     const targetKey = spreadsheetId || webhookUrl.trim();
     targetKeyCache.set(webhookUrl.trim(), targetKey);
 
-    const isStandaloneV1 = body.version === 'orca-mcr-v1';
+    const isLatestV2 = body.version === 'orca-mcr-v2';
     return {
         success: true,
         version: body.version || 'unknown',
-        isStandaloneV1,
+        isLatestV2,
         spreadsheetId,
         spreadsheetTitle: body.spreadsheetTitle || '-',
         spreadsheetUrl: body.spreadsheetUrl || '',
         targetKey,
         sheets: Array.isArray(body.sheets) ? body.sheets : [],
-        message: isStandaloneV1
-            ? `Terhubung ke "${body.spreadsheetTitle || 'Spreadsheet'}" (versi orca-mcr-v1 siap).`
-            : `Terhubung ke "${body.spreadsheetTitle || 'Spreadsheet'}", tetapi versi Apps Script (${body.version || 'unknown'}) bukan orca-mcr-v1. Salin & deploy Code.gs terbaru.`,
+        message: isLatestV2
+            ? `Terhubung ke "${body.spreadsheetTitle || 'Spreadsheet'}" (versi orca-mcr-v2 siap • tab LIVE_STREAMING_SYNC).`
+            : `Terhubung ke "${body.spreadsheetTitle || 'Spreadsheet'}", tetapi versi Apps Script (${body.version || 'unknown'}) bukan orca-mcr-v2. Klik "Salin Code.gs" & update deployment Apps Script Anda.`,
     };
 }
 
@@ -212,57 +210,67 @@ export async function getActiveTargetKey(webhookUrl) {
     }
 }
 
-function dedupeItemsById(items) {
-    const byId = new Map();
+function dedupeItemsBySyncKey(items) {
+    const byKey = new Map();
     for (const item of Array.isArray(items) ? items : []) {
-        if (!item || !item.id) continue;
-        const key = String(item.id).trim().replace(/^'/, '');
+        if (!item) continue;
+        const key = String(item.syncKey || item.id || '').trim().replace(/^'/, '');
         if (!key) continue;
-        byId.set(key, item);
+        byKey.set(key, item);
     }
-    return Array.from(byId.values());
+    return Array.from(byKey.values());
 }
 
-async function sendInBatches(webhookUrl, action, items, batchSize, onProgress) {
-    const list = dedupeItemsById(items);
+/**
+ * Syncs unified live streaming rows (ORCA AI Monitoring + synced MCR logs)
+ * directly into the single `LIVE_STREAMING_SYNC` Google Spreadsheet tab.
+ */
+export async function syncLiveStreamingToSheets(webhookUrl, liveRows, options = {}) {
+    const list = dedupeItemsBySyncKey(liveRows);
     const allResults = [];
     let inserted = 0;
     let updated = 0;
+    let upgraded = 0;
+    let skipped = 0;
     let duplicatesRemoved = 0;
 
-    for (let i = 0; i < list.length; i += batchSize) {
-        const batch = list.slice(i, i + batchSize);
+    for (let i = 0; i < list.length; i += BATCH_LIMIT) {
+        const batch = list.slice(i, i + BATCH_LIMIT);
         const body = await postToAppsScript(webhookUrl, {
-            action,
+            action: 'sync_live_streaming',
             items: batch,
         });
 
         if (!body || !body.success) {
-            throw new Error(body?.message || `Gagal menjalankan ${action} pada Google Apps Script.`);
+            throw new Error(body?.message || 'Gagal mengirim data live streaming ke Google Apps Script.');
         }
 
         inserted += Number(body.inserted || 0);
         updated += Number(body.updated || 0);
+        upgraded += Number(body.upgraded || 0);
+        skipped += Number(body.skipped || 0);
         duplicatesRemoved += Number(body.duplicatesRemoved || 0);
         if (Array.isArray(body.results)) {
             allResults.push(...body.results);
         }
-        if (typeof onProgress === 'function') {
-            onProgress(Math.min(i + batch.length, list.length), list.length);
+        if (typeof options.onProgress === 'function') {
+            options.onProgress(Math.min(i + batch.length, list.length), list.length);
         }
     }
 
     return {
         inserted,
         updated,
+        upgraded,
+        skipped,
         duplicatesRemoved,
-        totalProcessed: inserted + updated,
+        totalProcessed: inserted + updated + upgraded,
         results: allResults,
     };
 }
 
 /**
- * Triggers server-side deduplication on both AI_MONITORING_SYNC and MCR_LOGS_SYNC tabs.
+ * Triggers server-side deduplication on `LIVE_STREAMING_SYNC`.
  */
 export async function deduplicateSpreadsheetSheets(webhookUrl) {
     const body = await postToAppsScript(webhookUrl, { action: 'deduplicate_sheets' });
@@ -271,41 +279,13 @@ export async function deduplicateSpreadsheetSheets(webhookUrl) {
     }
     return {
         success: true,
-        aiDuplicatesRemoved: Number(body.aiDuplicatesRemoved || 0),
-        mcrDuplicatesRemoved: Number(body.mcrDuplicatesRemoved || 0),
         duplicatesRemoved: Number(body.duplicatesRemoved || 0),
         message: body.message || 'Pembersihan duplikat selesai.',
     };
 }
 
 /**
- * Syncs unified ORCA AI Monitoring + matched MCR summary rows directly to Spreadsheet (`AI_MONITORING_SYNC`).
- */
-export async function syncUnifiedSessionsToSheets(webhookUrl, unifiedSessions, options = {}) {
-    return await sendInBatches(
-        webhookUrl,
-        'sync_unified_sessions',
-        unifiedSessions,
-        SESSION_BATCH_LIMIT,
-        options.onProgress
-    );
-}
-
-/**
- * Syncs individual MCR operational log rows directly to Spreadsheet (`MCR_LOGS_SYNC`).
- */
-export async function syncMcrLogsToSheets(webhookUrl, mcrLogs, options = {}) {
-    return await sendInBatches(
-        webhookUrl,
-        'sync_mcr_logs',
-        mcrLogs,
-        MCR_BATCH_LIMIT,
-        options.onProgress
-    );
-}
-
-/**
- * Background auto-sync helper when an Operator ends a session in monitor.html.
+ * Background auto-sync helper when an Operator ends a live session in monitor.html.
  */
 export async function autoSyncSingleLog(log) {
     const config = getSheetsSyncConfig();
@@ -321,8 +301,12 @@ export async function autoSyncSingleLog(log) {
     }
 
     try {
-        const normalized = {
-            ...normalizeOrcaSessionRecord(log),
+        const base = normalizeOrcaSessionRecord(log);
+        const row = {
+            ...base,
+            id: base.syncKey,
+            hasAiData: true,
+            hasMcrData: false,
             syncMatchType: 'orca_only',
             mcrLogCount: 0,
             mcrManualHelpCount: 0,
@@ -332,20 +316,19 @@ export async function autoSyncSingleLog(log) {
             mcrBackupCount: 0,
             mcrBackupSeconds: 0,
             mcrAcknowledgeCount: 0,
-            mcrSystemCount: 0,
             mcrLiveIds: '-',
             mcrActivitiesSummary: '-',
         };
 
-        const res = await syncUnifiedSessionsToSheets(config.webhookUrl, [normalized]);
+        const res = await syncLiveStreamingToSheets(config.webhookUrl, [row]);
         const first = res.results[0];
         return {
             skipped: false,
             targetKey,
             status: 'synced',
-            sheetName: 'AI_MONITORING_SYNC',
+            sheetName: 'LIVE_STREAMING_SYNC',
             row: first?.row || null,
-            message: 'Tersinkron otomatis ke Spreadsheet.',
+            message: 'Tersinkron otomatis ke LIVE_STREAMING_SYNC.',
         };
     } catch (err) {
         return {

@@ -1,10 +1,10 @@
 /**
  * ================================================
- *  ORCA + MCR — Unified Spreadsheet Sync Controller
- *  Loads ALL AI Monitoring ORCA sessions and ALL MCR
- *  operational logs, synchronizes them by 7 keys:
+ *  ORCA + MCR — Single-Table Live Streaming Spreadsheet Sync Controller
+ *  Loads ONLY live streaming results from AI Monitoring ORCA & MCR logs,
+ *  merges them into ONE table by 7 keys:
  *    (Brand, Location, Studio, Host, Tanggal, Jam, Platform)
- *  and pushes directly to Google Spreadsheet via Apps Script.
+ *  and upserts directly into `LIVE_STREAMING_SYNC` via Apps Script (orca-mcr-v2).
  * ================================================
  */
 
@@ -21,10 +21,9 @@ import {
     getActiveTargetKey,
     isValidSheetsWebhook,
     pingSheetsWebhook,
-    syncUnifiedSessionsToSheets,
-    syncMcrLogsToSheets,
+    syncLiveStreamingToSheets,
     deduplicateSpreadsheetSheets,
-} from './modules/sheets-sync-client.js?v=7';
+} from './modules/sheets-sync-client.js?v=8';
 
 // Auth guard (Superadmin only)
 let authData = null;
@@ -69,39 +68,29 @@ const dateRangeInput = document.getElementById('fetch-date-range');
 const btnFetchData = document.getElementById('btn-fetch-data');
 const btnResetFilters = document.getElementById('btn-reset-filters');
 const btnSyncAll = document.getElementById('btn-sync-all');
+const excludedNoteEl = document.getElementById('excluded-note');
 
-const statTotalOrca = document.getElementById('stat-total-orca');
-const statTotalMcr = document.getElementById('stat-total-mcr');
+const statTotalLive = document.getElementById('stat-total-live');
 const statMatched7Key = document.getElementById('stat-matched-7key');
-const statTargetSend = document.getElementById('stat-target-send');
+const statOrcaOnly = document.getElementById('stat-orca-only');
+const statMcrOnly = document.getElementById('stat-mcr-only');
 const syncStatusBanner = document.getElementById('sync-status-banner');
 
-const tabAiBtn = document.getElementById('tab-ai-btn');
-const tabMcrBtn = document.getElementById('tab-mcr-btn');
-const tabAiCountEl = document.getElementById('tab-ai-count');
-const tabMcrCountEl = document.getElementById('tab-mcr-count');
-const wrapTableAi = document.getElementById('wrap-table-ai');
-const wrapTableMcr = document.getElementById('wrap-table-mcr');
-const aiTbody = document.getElementById('ai-tbody');
-const mcrTbody = document.getElementById('mcr-tbody');
-const checkAllAiEl = document.getElementById('check-all-ai');
-const checkAllMcrEl = document.getElementById('check-all-mcr');
+const liveTbody = document.getElementById('live-tbody');
+const checkAllLiveEl = document.getElementById('check-all-live');
 const paginationInfoEl = document.getElementById('pagination-info');
 const paginationUlEl = document.getElementById('pagination-ul');
 
 // State
 let rawOrcaLogs = [];
 let mcrDataset = { logs: [], schedules: [], studioRegistry: [] };
-let unifiedSessions = [];
-let allMcrLogs = [];
-let filteredAiRows = [];
-let filteredMcrRows = [];
+let unifiedLiveRows = [];
+let filteredRows = [];
+let excludedNonLiveMcrCount = 0;
 
-let activeView = 'ai'; // 'ai' | 'mcr'
 let currentPage = 1;
 const itemsPerPage = 50;
-const selectedAiIds = new Set();
-const selectedMcrIds = new Set();
+const selectedKeys = new Set();
 let activeTargetKey = '';
 let isBusy = false;
 let activeDateStart = null;
@@ -138,6 +127,13 @@ function formatNumber(n) {
     return num.toLocaleString('id-ID');
 }
 
+function formatMetricPair(sec, pct, hasAi) {
+    if (!hasAi || sec === null || sec === undefined) {
+        return `<span class="text-secondary">-</span>`;
+    }
+    return `${formatNumber(sec)} <span class="text-secondary">(${Math.round(Number(pct) || 0)}%)</span>`;
+}
+
 function showConfigFeedback(type, message) {
     if (!configFeedback) return;
     configFeedback.className = `alert alert-${type} mt-3 mb-0 py-2 px-3 small`;
@@ -155,9 +151,9 @@ function hideSyncBanner() {
     syncStatusBanner.className = 'alert py-2 px-3 small mb-3 d-none';
 }
 
-function getRowSheetStatus(rowKey) {
+function getRowSheetStatus(syncKey) {
     const localMap = getLocalSyncStatusMap(activeTargetKey);
-    const entry = localMap[rowKey];
+    const entry = localMap[syncKey];
     if (!entry) return 'pending';
     const st = String(entry.status || '').toLowerCase();
     if (st === 'synced') return 'synced';
@@ -165,8 +161,8 @@ function getRowSheetStatus(rowKey) {
     return 'pending';
 }
 
-function renderSheetStatusBadge(rowKey) {
-    const status = getRowSheetStatus(rowKey);
+function renderSheetStatusBadge(syncKey) {
+    const status = getRowSheetStatus(syncKey);
     if (status === 'synced') {
         return `<span class="badge bg-success-subtle text-success border border-success">Tersimpan</span>`;
     }
@@ -184,9 +180,9 @@ function renderMatchBadge(matchType) {
         return `<span class="badge bg-info-subtle text-info border border-info">Toleransi Jam</span>`;
     }
     if (matchType === 'orca_only') {
-        return `<span class="badge bg-secondary-subtle text-secondary border border-secondary">ORCA Saja</span>`;
+        return `<span class="badge bg-primary-subtle text-primary border border-primary">AI Monitor</span>`;
     }
-    return `<span class="badge bg-warning-subtle text-warning border border-warning">MCR Saja</span>`;
+    return `<span class="badge bg-warning-subtle text-warning border border-warning">MCR Live</span>`;
 }
 
 async function refreshConnectionTarget(url, showSuccessAlert = false, shouldRender = true) {
@@ -198,9 +194,9 @@ async function refreshConnectionTarget(url, showSuccessAlert = false, shouldRend
     try {
         const res = await pingSheetsWebhook(url);
         activeTargetKey = res.targetKey || url;
-        if (res.isStandaloneV1) {
+        if (res.isLatestV2) {
             connectionBadge.className = 'badge bg-success-subtle text-success border border-success';
-            connectionBadge.textContent = `Terhubung • orca-mcr-v1 (${res.spreadsheetTitle})`;
+            connectionBadge.textContent = `Terhubung • orca-mcr-v2 (${res.spreadsheetTitle})`;
             if (showSuccessAlert) showConfigFeedback('success', res.message);
         } else {
             connectionBadge.className = 'badge bg-warning-subtle text-warning border border-warning';
@@ -213,7 +209,7 @@ async function refreshConnectionTarget(url, showSuccessAlert = false, shouldRend
         connectionBadge.textContent = 'Koneksi gagal';
         if (showSuccessAlert) showConfigFeedback('danger', err.message || 'Gagal menghubungi Google Apps Script.');
     } finally {
-        if (shouldRender) renderActiveTable();
+        if (shouldRender) renderTable();
     }
 }
 
@@ -241,14 +237,14 @@ toggleAutoSync?.addEventListener('change', () => {
     showConfigFeedback(
         'info',
         toggleAutoSync.checked
-            ? 'Auto-Sync aktif: sesi baru dari Operator View akan otomatis dikirim ke Spreadsheet saat End Session.'
+            ? 'Auto-Sync aktif: sesi baru dari Operator View akan otomatis dikirim ke tab LIVE_STREAMING_SYNC.'
             : 'Auto-Sync nonaktif: pengiriman ke Spreadsheet hanya dilakukan manual dari halaman ini.'
     );
 });
 
 btnClearLocalStatus?.addEventListener('click', () => {
     clearLocalSyncStatusMap(activeTargetKey);
-    renderActiveTable();
+    renderTable();
     showConfigFeedback('info', 'Status sync lokal di browser telah direset untuk spreadsheet aktif.');
 });
 
@@ -304,7 +300,7 @@ btnTestWebhook?.addEventListener('click', async () => {
 let cachedCodeGsText = '';
 async function loadCodeGsText() {
     if (cachedCodeGsText) return cachedCodeGsText;
-    const res = await fetch('assets/apps-script/Code.gs');
+    const res = await fetch('assets/apps-script/Code.gs?v=8');
     if (!res.ok) throw new Error('Gagal memuat template Code.gs');
     cachedCodeGsText = await res.text();
     return cachedCodeGsText;
@@ -317,9 +313,9 @@ btnCopyAppsScript?.addEventListener('click', async () => {
         if (box) box.value = code;
         try {
             await navigator.clipboard.writeText(code);
-            showConfigFeedback('success', 'Kode Google Apps Script (Code.gs) disalin ke clipboard! Tempel di Extensions -> Apps Script pada Spreadsheet Anda.');
+            showConfigFeedback('success', 'Kode Google Apps Script (orca-mcr-v2) disalin! Tempel di Extensions -> Apps Script pada Spreadsheet Anda.');
         } catch {
-            // Fallback to modal if clipboard permission denied
+            // Fallback to modal copy button
         }
         const modalEl = document.getElementById('appsScriptModal');
         if (modalEl && typeof bootstrap !== 'undefined') {
@@ -336,7 +332,7 @@ document.getElementById('btn-modal-copy-gs')?.addEventListener('click', async ()
     box.select();
     try {
         await navigator.clipboard.writeText(box.value);
-        showConfigFeedback('success', 'Kode Google Apps Script (Code.gs) berhasil disalin.');
+        showConfigFeedback('success', 'Kode Google Apps Script (orca-mcr-v2) berhasil disalin.');
     } catch {
         document.execCommand('copy');
     }
@@ -376,13 +372,16 @@ function recomputeUnifiedData() {
         mcrDataset.studioRegistry,
         { allowFlexibleTime }
     );
-    unifiedSessions = synced.unifiedSessions;
-    allMcrLogs = synced.mcrLogs;
+    unifiedLiveRows = synced.unifiedLiveSessions;
+    excludedNonLiveMcrCount = synced.stats.excludedNonLiveMcrCount || 0;
+    if (excludedNoteEl) {
+        excludedNoteEl.textContent = excludedNonLiveMcrCount > 0
+            ? `(${excludedNonLiveMcrCount} log sistem/idle MCR diabaikan)`
+            : '';
+    }
 }
 
 function populateFilters() {
-    const combined = [...unifiedSessions, ...allMcrLogs];
-
     const selBranch = fBranch?.value || 'all';
     const selStudio = fStudio.value;
     const selBrand = fBrand.value;
@@ -406,29 +405,29 @@ function populateFilters() {
         }
     };
 
-    const availableMonths = [...new Set(combined.map((r) => (r.date && /^\d{4}-\d{2}/.test(r.date) ? r.date.slice(0, 7) : '')).filter(Boolean))].sort((a, b) => b.localeCompare(a));
+    const availableMonths = [...new Set(unifiedLiveRows.map((r) => (r.date && /^\d{4}-\d{2}/.test(r.date) ? r.date.slice(0, 7) : '')).filter(Boolean))].sort((a, b) => b.localeCompare(a));
     createOpts(availableMonths, fMonth, selMonth, formatMonthLabel);
 
     const matchBranch = (r) => selBranch === 'all' || (r.location || '').toLowerCase() === selBranch.toLowerCase();
     const matchMonth = (r) => selMonth === 'all' || (r.date || '').startsWith(selMonth);
 
     createOpts(
-        getAvailable('studio', combined.filter((r) => matchBranch(r) && matchMonth(r) && (selBrand === 'all' || r.brand === selBrand) && (selPlatform === 'all' || r.platform === selPlatform) && (selHost === 'all' || r.host === selHost))),
+        getAvailable('studio', unifiedLiveRows.filter((r) => matchBranch(r) && matchMonth(r) && (selBrand === 'all' || r.brand === selBrand) && (selPlatform === 'all' || r.platform === selPlatform) && (selHost === 'all' || r.host === selHost))),
         fStudio,
         selStudio
     );
     createOpts(
-        getAvailable('brand', combined.filter((r) => matchBranch(r) && matchMonth(r) && (selStudio === 'all' || r.studio === selStudio) && (selPlatform === 'all' || r.platform === selPlatform) && (selHost === 'all' || r.host === selHost))),
+        getAvailable('brand', unifiedLiveRows.filter((r) => matchBranch(r) && matchMonth(r) && (selStudio === 'all' || r.studio === selStudio) && (selPlatform === 'all' || r.platform === selPlatform) && (selHost === 'all' || r.host === selHost))),
         fBrand,
         selBrand
     );
     createOpts(
-        getAvailable('platform', combined.filter((r) => matchBranch(r) && matchMonth(r) && (selStudio === 'all' || r.studio === selStudio) && (selBrand === 'all' || r.brand === selBrand) && (selHost === 'all' || r.host === selHost))),
+        getAvailable('platform', unifiedLiveRows.filter((r) => matchBranch(r) && matchMonth(r) && (selStudio === 'all' || r.studio === selStudio) && (selBrand === 'all' || r.brand === selBrand) && (selHost === 'all' || r.host === selHost))),
         fPlatform,
         selPlatform
     );
     createOpts(
-        getAvailable('host', combined.filter((r) => matchBranch(r) && matchMonth(r) && (selStudio === 'all' || r.studio === selStudio) && (selBrand === 'all' || r.brand === selBrand) && (selPlatform === 'all' || r.platform === selPlatform))),
+        getAvailable('host', unifiedLiveRows.filter((r) => matchBranch(r) && matchMonth(r) && (selStudio === 'all' || r.studio === selStudio) && (selBrand === 'all' || r.brand === selBrand) && (selPlatform === 'all' || r.platform === selPlatform))),
         fHost,
         selHost
     );
@@ -458,12 +457,8 @@ function rowMatchesFilters(row) {
     let mMatch = true;
     if (ms === 'matched') {
         mMatch = row.syncMatchType === 'exact_7key' || row.syncMatchType === 'flexible_6key';
-    } else if (ms === 'exact_7key') {
-        mMatch = row.syncMatchType === 'exact_7key';
-    } else if (ms === 'flexible_6key') {
-        mMatch = row.syncMatchType === 'flexible_6key';
-    } else if (ms === 'unmatched') {
-        mMatch = row.syncMatchType === 'orca_only' || row.syncMatchType === 'unmatched';
+    } else if (ms !== 'all') {
+        mMatch = row.syncMatchType === ms;
     }
 
     return mBranch && mStudio && mBrand && mPlatform && mHost && mMonth && mRange && mMatch;
@@ -471,70 +466,56 @@ function rowMatchesFilters(row) {
 
 function applyFilters() {
     populateFilters();
-    filteredAiRows = unifiedSessions.filter(rowMatchesFilters);
-    filteredMcrRows = allMcrLogs.filter(rowMatchesFilters);
+    filteredRows = unifiedLiveRows.filter(rowMatchesFilters);
     updateSummaryStats();
-    renderActiveTable();
+    renderTable();
 }
 
-function getTargetPayloadSets() {
-    const aiRows = selectedAiIds.size > 0
-        ? filteredAiRows.filter((r) => selectedAiIds.has(r.id))
-        : filteredAiRows;
-    const mcrRows = selectedMcrIds.size > 0
-        ? filteredMcrRows.filter((r) => selectedMcrIds.has(r.id))
-        : filteredMcrRows;
-    return { aiRows, mcrRows };
+function getTargetRows() {
+    if (selectedKeys.size > 0) {
+        return filteredRows.filter((r) => selectedKeys.has(r.syncKey));
+    }
+    return filteredRows;
 }
 
 function updateSummaryStats() {
-    const matchedAiCount = filteredAiRows.filter((r) => r.syncMatchType === 'exact_7key' || r.syncMatchType === 'flexible_6key').length;
-    const { aiRows, mcrRows } = getTargetPayloadSets();
-    const totalTarget = aiRows.length + mcrRows.length;
+    const matchedCount = filteredRows.filter((r) => r.syncMatchType === 'exact_7key' || r.syncMatchType === 'flexible_6key').length;
+    const orcaOnlyCount = filteredRows.filter((r) => r.syncMatchType === 'orca_only').length;
+    const mcrOnlyCount = filteredRows.filter((r) => r.syncMatchType === 'mcr_only').length;
+    const targetRows = getTargetRows();
 
-    if (statTotalOrca) statTotalOrca.textContent = filteredAiRows.length;
-    if (statTotalMcr) statTotalMcr.textContent = filteredMcrRows.length;
-    if (statMatched7Key) statMatched7Key.textContent = matchedAiCount;
-    if (statTargetSend) statTargetSend.textContent = totalTarget;
+    if (statTotalLive) statTotalLive.textContent = filteredRows.length;
+    if (statMatched7Key) statMatched7Key.textContent = matchedCount;
+    if (statOrcaOnly) statOrcaOnly.textContent = orcaOnlyCount;
+    if (statMcrOnly) statMcrOnly.textContent = mcrOnlyCount;
+
     const countEl = document.getElementById('ready-sync-count');
-    if (countEl) countEl.textContent = totalTarget;
-    if (tabAiCountEl) tabAiCountEl.textContent = filteredAiRows.length;
-    if (tabMcrCountEl) tabMcrCountEl.textContent = filteredMcrRows.length;
-    if (btnSyncAll) btnSyncAll.disabled = isBusy || totalTarget === 0;
+    if (countEl) countEl.textContent = targetRows.length;
+    if (btnSyncAll) btnSyncAll.disabled = isBusy || targetRows.length === 0;
 }
 
-function renderActiveTable() {
+function renderTable() {
     updateSummaryStats();
-    if (activeView === 'ai') {
-        wrapTableAi?.classList.remove('d-none');
-        wrapTableMcr?.classList.add('d-none');
-        renderAiTable();
-    } else {
-        wrapTableAi?.classList.add('d-none');
-        wrapTableMcr?.classList.remove('d-none');
-        renderMcrTable();
-    }
-}
 
-function renderAiTable() {
-    if (filteredAiRows.length === 0) {
-        aiTbody.innerHTML = `<tr><td colspan="20" class="text-center py-5 text-secondary">Tidak ada data AI Monitoring ORCA yang sesuai filter.</td></tr>`;
+    if (filteredRows.length === 0) {
+        liveTbody.innerHTML = `<tr><td colspan="23" class="text-center py-5 text-secondary">Tidak ada data sesi live streaming yang sesuai filter.</td></tr>`;
         paginationInfoEl.textContent = 'Showing 0 of 0 entries';
         paginationUlEl.innerHTML = '';
-        if (checkAllAiEl) checkAllAiEl.checked = false;
+        if (checkAllLiveEl) checkAllLiveEl.checked = false;
         return;
     }
 
-    const totalPages = Math.ceil(filteredAiRows.length / itemsPerPage);
+    const totalPages = Math.ceil(filteredRows.length / itemsPerPage);
     if (currentPage > totalPages) currentPage = 1;
     const startIndex = (currentPage - 1) * itemsPerPage;
-    const pageRows = filteredAiRows.slice(startIndex, startIndex + itemsPerPage);
+    const pageRows = filteredRows.slice(startIndex, startIndex + itemsPerPage);
 
-    aiTbody.innerHTML = pageRows.map((r) => {
-        const checked = selectedAiIds.has(r.id) ? 'checked' : '';
+    liveTbody.innerHTML = pageRows.map((r) => {
+        const checked = selectedKeys.has(r.syncKey) ? 'checked' : '';
+        const hasAi = r.hasAiData !== false && r.totalDurationSec !== null;
         return `
         <tr>
-            <td><input class="form-check-input bg-transparent border-secondary ai-row-cb" type="checkbox" data-id="${escapeHtml(r.id)}" ${checked}></td>
+            <td><input class="form-check-input bg-transparent border-secondary live-row-cb" type="checkbox" data-key="${escapeHtml(r.syncKey)}" ${checked}></td>
             <td class="text-nowrap">${escapeHtml(r.location)}</td>
             <td class="text-nowrap fw-medium">${escapeHtml(r.date || '-')}</td>
             <td class="text-nowrap">${escapeHtml(r.scheduleTime)}</td>
@@ -543,71 +524,29 @@ function renderAiTable() {
             <td>${escapeHtml(r.platform)}</td>
             <td class="text-uppercase fw-semibold text-white">${escapeHtml(r.host)}</td>
             <td class="text-nowrap">${renderMatchBadge(r.syncMatchType)}</td>
-            <td class="fw-bold text-info font-monospace">${formatNumber(r.totalDurationSec)}</td>
-            <td class="font-monospace">${formatNumber(r.faceDetectedSec)} <span class="text-secondary">(${r.faceDetectedPct}%)</span></td>
-            <td class="font-monospace text-success">${formatNumber(r.facingCameraSec)} <span class="text-secondary">(${r.facingCameraPct}%)</span></td>
-            <td class="font-monospace">${formatNumber(r.headDownSec)} <span class="text-secondary">(${r.headDownPct}%)</span></td>
-            <td class="font-monospace">${formatNumber(r.notFacingSec)} <span class="text-secondary">(${r.notFacingPct}%)</span></td>
-            <td class="font-monospace">${formatNumber(r.offFrameSec)} <span class="text-secondary">(${r.offFramePct}%)</span></td>
-            <td class="font-monospace text-info">${formatNumber(r.speakingSec)} <span class="text-secondary">(${r.speakingPct}%)</span></td>
+            <td class="font-monospace small text-secondary">${escapeHtml(r.mcrLiveIds || '-')}</td>
+            <td class="fw-bold text-info font-monospace">${hasAi ? formatNumber(r.totalDurationSec) : '<span class="text-secondary">-</span>'}</td>
+            <td class="font-monospace">${formatMetricPair(r.faceDetectedSec, r.faceDetectedPct, hasAi)}</td>
+            <td class="font-monospace text-success">${formatMetricPair(r.facingCameraSec, r.facingCameraPct, hasAi)}</td>
+            <td class="font-monospace">${formatMetricPair(r.headDownSec, r.headDownPct, hasAi)}</td>
+            <td class="font-monospace">${formatMetricPair(r.notFacingSec, r.notFacingPct, hasAi)}</td>
+            <td class="font-monospace">${formatMetricPair(r.offFrameSec, r.offFramePct, hasAi)}</td>
+            <td class="font-monospace text-info">${formatMetricPair(r.speakingSec, r.speakingPct, hasAi)}</td>
+            <td class="font-monospace text-warning fw-semibold">${formatNumber(r.mcrLogCount)}</td>
             <td class="font-monospace text-warning">${r.mcrManualHelpCount}x / ${formatNumber(r.mcrManualHelpSeconds)}s</td>
             <td class="font-monospace text-warning">${r.mcrMicSilenceCount}x / ${formatNumber(r.mcrMicSilenceSeconds)}s</td>
             <td class="font-monospace text-warning">${r.mcrBackupCount}x / ${formatNumber(r.mcrBackupSeconds)}s</td>
-            <td class="text-nowrap">${renderSheetStatusBadge(`ai:${r.id}`)}</td>
+            <td class="text-start small text-secondary" style="min-width: 220px;">${escapeHtml(r.mcrActivitiesSummary || '-')}</td>
+            <td class="text-nowrap">${renderSheetStatusBadge(r.syncKey)}</td>
         </tr>`;
     }).join('');
 
-    if (checkAllAiEl) {
-        checkAllAiEl.checked = pageRows.length > 0 && pageRows.every((r) => selectedAiIds.has(r.id));
+    if (checkAllLiveEl) {
+        checkAllLiveEl.checked = pageRows.length > 0 && pageRows.every((r) => selectedKeys.has(r.syncKey));
     }
 
-    const endCount = Math.min(startIndex + itemsPerPage, filteredAiRows.length);
-    paginationInfoEl.textContent = `Showing ${startIndex + 1} to ${endCount} of ${filteredAiRows.length} AI Monitoring sessions`;
-    renderPagination(totalPages);
-}
-
-function renderMcrTable() {
-    if (filteredMcrRows.length === 0) {
-        mcrTbody.innerHTML = `<tr><td colspan="15" class="text-center py-5 text-secondary">Tidak ada data log MCR yang sesuai filter.</td></tr>`;
-        paginationInfoEl.textContent = 'Showing 0 of 0 entries';
-        paginationUlEl.innerHTML = '';
-        if (checkAllMcrEl) checkAllMcrEl.checked = false;
-        return;
-    }
-
-    const totalPages = Math.ceil(filteredMcrRows.length / itemsPerPage);
-    if (currentPage > totalPages) currentPage = 1;
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    const pageRows = filteredMcrRows.slice(startIndex, startIndex + itemsPerPage);
-
-    mcrTbody.innerHTML = pageRows.map((r) => {
-        const checked = selectedMcrIds.has(r.id) ? 'checked' : '';
-        return `
-        <tr>
-            <td><input class="form-check-input bg-transparent border-secondary mcr-row-cb" type="checkbox" data-id="${escapeHtml(r.id)}" ${checked}></td>
-            <td class="text-nowrap">${escapeHtml(r.location)}</td>
-            <td class="text-nowrap fw-medium">${escapeHtml(r.date || '-')}</td>
-            <td class="text-nowrap font-monospace">${escapeHtml(r.eventTime)}</td>
-            <td class="text-nowrap">${escapeHtml(r.scheduleTime)}</td>
-            <td class="text-nowrap">${escapeHtml(r.studio)}</td>
-            <td class="fw-medium text-white">${escapeHtml(r.brand)}</td>
-            <td>${escapeHtml(r.platform)}</td>
-            <td class="text-uppercase fw-semibold text-white">${escapeHtml(r.host)}</td>
-            <td class="font-monospace small">${escapeHtml(r.liveId)}</td>
-            <td class="text-nowrap"><span class="badge bg-dark border border-secondary text-warning">${escapeHtml(r.activityType)}</span></td>
-            <td class="font-monospace text-warning">${formatNumber(r.durationSec)}</td>
-            <td class="text-nowrap">${renderMatchBadge(r.syncMatchType)}</td>
-            <td class="text-start small text-secondary" style="min-width: 240px;">${escapeHtml(r.msg)}</td>
-            <td class="text-nowrap">${renderSheetStatusBadge(`mcr:${r.id}`)}</td>
-        </tr>`;
-    }).join('');
-
-    if (checkAllMcrEl) {
-        checkAllMcrEl.checked = pageRows.length > 0 && pageRows.every((r) => selectedMcrIds.has(r.id));
-    }
-
-    const endCount = Math.min(startIndex + itemsPerPage, filteredMcrRows.length);
-    paginationInfoEl.textContent = `Showing ${startIndex + 1} to ${endCount} of ${filteredMcrRows.length} MCR logs`;
+    const endCount = Math.min(startIndex + itemsPerPage, filteredRows.length);
+    paginationInfoEl.textContent = `Showing ${startIndex + 1} to ${endCount} of ${filteredRows.length} live streaming sessions`;
     renderPagination(totalPages);
 }
 
@@ -638,64 +577,27 @@ paginationUlEl?.addEventListener('click', (e) => {
     const next = Number(btn.dataset.page);
     if (Number.isInteger(next) && next >= 1) {
         currentPage = next;
-        renderActiveTable();
+        renderTable();
     }
 });
 
-// Tab switches
-tabAiBtn?.addEventListener('click', () => {
-    activeView = 'ai';
-    currentPage = 1;
-    tabAiBtn.classList.add('active');
-    tabMcrBtn?.classList.remove('active');
-    renderActiveTable();
-});
-
-tabMcrBtn?.addEventListener('click', () => {
-    activeView = 'mcr';
-    currentPage = 1;
-    tabMcrBtn.classList.add('active');
-    tabAiBtn?.classList.remove('active');
-    renderActiveTable();
-});
-
-// Row selection listeners
-aiTbody?.addEventListener('change', (e) => {
-    const cb = e.target.closest('.ai-row-cb');
+// Selection listeners
+liveTbody?.addEventListener('change', (e) => {
+    const cb = e.target.closest('.live-row-cb');
     if (!cb) return;
-    if (cb.checked) selectedAiIds.add(cb.dataset.id);
-    else selectedAiIds.delete(cb.dataset.id);
+    if (cb.checked) selectedKeys.add(cb.dataset.key);
+    else selectedKeys.delete(cb.dataset.key);
     updateSummaryStats();
 });
 
-mcrTbody?.addEventListener('change', (e) => {
-    const cb = e.target.closest('.mcr-row-cb');
-    if (!cb) return;
-    if (cb.checked) selectedMcrIds.add(cb.dataset.id);
-    else selectedMcrIds.delete(cb.dataset.id);
-    updateSummaryStats();
-});
-
-checkAllAiEl?.addEventListener('change', () => {
+checkAllLiveEl?.addEventListener('change', () => {
     const startIndex = (currentPage - 1) * itemsPerPage;
-    const pageRows = filteredAiRows.slice(startIndex, startIndex + itemsPerPage);
+    const pageRows = filteredRows.slice(startIndex, startIndex + itemsPerPage);
     pageRows.forEach((r) => {
-        if (checkAllAiEl.checked) selectedAiIds.add(r.id);
-        else selectedAiIds.delete(r.id);
+        if (checkAllLiveEl.checked) selectedKeys.add(r.syncKey);
+        else selectedKeys.delete(r.syncKey);
     });
-    renderAiTable();
-    updateSummaryStats();
-});
-
-checkAllMcrEl?.addEventListener('change', () => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    const pageRows = filteredMcrRows.slice(startIndex, startIndex + itemsPerPage);
-    pageRows.forEach((r) => {
-        if (checkAllMcrEl.checked) selectedMcrIds.add(r.id);
-        else selectedMcrIds.delete(r.id);
-    });
-    renderMcrTable();
-    updateSummaryStats();
+    renderTable();
 });
 
 // Filter changes
@@ -721,7 +623,7 @@ function shiftYmdDays(ymd, deltaDays) {
 }
 
 async function fetchAllDatasets(start = null, end = null) {
-    // Widen Firestore UTC query by 1 day on start so UTC+7 (00:00-06:59 WIB) sessions are not skipped
+    // Widen Firestore UTC query by 1 day on start so UTC+7 (00:00-06:59 WIB) sessions are never skipped
     const queryStart = start ? shiftYmdDays(start, -1) : null;
     const [orcaLogs, mcrData] = await Promise.all([
         getAllSessionLogs(queryStart, end, 5000),
@@ -730,8 +632,7 @@ async function fetchAllDatasets(start = null, end = null) {
     rawOrcaLogs = orcaLogs;
     mcrDataset = mcrData;
     recomputeUnifiedData();
-    selectedAiIds.clear();
-    selectedMcrIds.clear();
+    selectedKeys.clear();
     currentPage = 1;
     applyFilters();
 }
@@ -791,7 +692,7 @@ btnResetFilters?.addEventListener('click', async () => {
     }
 });
 
-// Direct Sync to Google Spreadsheet via Apps Script (AI_MONITORING_SYNC + MCR_LOGS_SYNC)
+// Direct Sync to Google Spreadsheet (`LIVE_STREAMING_SYNC`)
 btnSyncAll?.addEventListener('click', async () => {
     if (isBusy) return;
     const webhookUrl = webhookUrlInput.value.trim();
@@ -800,50 +701,39 @@ btnSyncAll?.addEventListener('click', async () => {
         return;
     }
 
-    const { aiRows, mcrRows } = getTargetPayloadSets();
-    if (aiRows.length === 0 && mcrRows.length === 0) {
-        showSyncBanner('warning', 'Tidak ada data terfilter untuk dikirim ke Spreadsheet.');
+    const targetRows = getTargetRows();
+    if (targetRows.length === 0) {
+        showSyncBanner('warning', 'Tidak ada sesi live streaming untuk dikirim ke Spreadsheet.');
         return;
     }
 
     isBusy = true;
     updateSummaryStats();
     btnSyncAll.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Mengirim...';
-    showSyncBanner('info', `Mengirim ${aiRows.length} data AI Monitoring dan ${mcrRows.length} log MCR langsung ke Google Spreadsheet...`);
+    showSyncBanner('info', `Mengirim ${targetRows.length} sesi live streaming ke tab LIVE_STREAMING_SYNC...`);
 
     try {
         activeTargetKey = await getActiveTargetKey(webhookUrl);
+        const summary = await syncLiveStreamingToSheets(webhookUrl, targetRows, {
+            onProgress: (done, total) => {
+                showSyncBanner('info', `Menulis tab LIVE_STREAMING_SYNC: ${done} / ${total}...`);
+            },
+        });
 
-        let aiSummary = { inserted: 0, updated: 0 };
-        if (aiRows.length > 0) {
-            aiSummary = await syncUnifiedSessionsToSheets(webhookUrl, aiRows, {
-                onProgress: (done, total) => {
-                    showSyncBanner('info', `Menulis tab AI_MONITORING_SYNC: ${done} / ${total}...`);
-                },
-            });
-            aiRows.forEach((r) => {
-                saveLocalLogSyncStatus(`ai:${r.id}`, { status: 'synced', sheetName: 'AI_MONITORING_SYNC' }, activeTargetKey);
-            });
-        }
+        targetRows.forEach((r) => {
+            saveLocalLogSyncStatus(r.syncKey, { status: 'synced', sheetName: 'LIVE_STREAMING_SYNC' }, activeTargetKey);
+        });
 
-        let mcrSummary = { inserted: 0, updated: 0 };
-        if (mcrRows.length > 0) {
-            mcrSummary = await syncMcrLogsToSheets(webhookUrl, mcrRows, {
-                onProgress: (done, total) => {
-                    showSyncBanner('info', `Menulis tab MCR_LOGS_SYNC: ${done} / ${total}...`);
-                },
-            });
-            mcrRows.forEach((r) => {
-                saveLocalLogSyncStatus(`mcr:${r.id}`, { status: 'synced', sheetName: 'MCR_LOGS_SYNC' }, activeTargetKey);
-            });
-        }
-
-        const totalDeduped = (aiSummary.duplicatesRemoved || 0) + (mcrSummary.duplicatesRemoved || 0);
-        const dedupeNote = totalDeduped > 0 ? ` (${totalDeduped} baris duplikat lama otomatis dibersihkan)` : '';
+        const parts = [
+            `${summary.inserted} baru`,
+            `${summary.updated} diperbarui`,
+        ];
+        if (summary.upgraded > 0) parts.push(`${summary.upgraded} di-upgrade dari MCR ke ORCA+MCR`);
+        if (summary.duplicatesRemoved > 0) parts.push(`${summary.duplicatesRemoved} duplikat lama dibersihkan`);
 
         showSyncBanner(
             'success',
-            `Berhasil dikirim ke Google Spreadsheet! Tab AI_MONITORING_SYNC: ${aiSummary.inserted} baru, ${aiSummary.updated} diperbarui. Tab MCR_LOGS_SYNC: ${mcrSummary.inserted} baru, ${mcrSummary.updated} diperbarui.${dedupeNote}`
+            `Berhasil disinkronkan ke tab LIVE_STREAMING_SYNC: ${parts.join(', ')}.`
         );
     } catch (err) {
         showSyncBanner('danger', `Gagal mengirim ke Google Spreadsheet: ${err.message}`);
@@ -851,7 +741,7 @@ btnSyncAll?.addEventListener('click', async () => {
         isBusy = false;
         btnSyncAll.innerHTML = `<i data-lucide="upload-cloud" style="width: 15px;"></i> Kirim ke Spreadsheet (<span id="ready-sync-count">0</span>)`;
         try { lucide.createIcons(); } catch {}
-        renderActiveTable();
+        renderTable();
     }
 });
 
@@ -863,8 +753,7 @@ async function init() {
             fetchAllDatasets(null, null),
         ]);
     } catch (err) {
-        aiTbody.innerHTML = `<tr><td colspan="20" class="text-danger text-center py-5">Gagal memuat data: ${escapeHtml(err.message)}</td></tr>`;
-        mcrTbody.innerHTML = `<tr><td colspan="15" class="text-danger text-center py-5">Gagal memuat data: ${escapeHtml(err.message)}</td></tr>`;
+        liveTbody.innerHTML = `<tr><td colspan="23" class="text-danger text-center py-5">Gagal memuat data: ${escapeHtml(err.message)}</td></tr>`;
     }
 }
 

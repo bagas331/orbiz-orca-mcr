@@ -1,12 +1,23 @@
 /**
  * ================================================
- *  ORCA + MCR 7-Key Unified Sync & Normalization Engine
- *  Joins ORCA AI Monitoring sessions with MCR operational logs
- *  using the 7-key identity:
+ *  ORCA + MCR 7-Key Unified Live Streaming Sync Engine
+ *  Joins ORCA AI Monitoring sessions with live-streaming MCR
+ *  operational logs into ONE unified table using the 7 keys:
  *    (Brand, Location, Studio, Host, Tanggal, Jam, Platform)
+ *  Non-live-streaming MCR logs (SYSTEM, IDLE_MODE, etc.) are excluded.
  *  Pure module with zero Firebase/network dependencies.
  * ================================================
  */
+
+const LIVE_MCR_ACTIVITY_TYPES = new Set([
+    'MANUAL HELP',
+    'MANUAL HELP TRIGGER',
+    'MIC SILENCE',
+    'ACKNOWLEDGE',
+    'IZIN BACKUP',
+    'IZIN BACKUP START',
+    'PESAN OPERATOR',
+]);
 
 function normText(v) {
     return String(v ?? '')
@@ -58,12 +69,14 @@ export function formatStudioLabel(raw, locationRaw = '') {
 
 export function normalizeBrandKey(raw) {
     const val = normText(raw);
-    if (!val || val === '-' || val === 'unknown' || val === 'idle_mode') return '';
+    if (!val || val === '-' || val === 'unknown' || val === 'idle_mode' || val === 'force idle' || val === 'no schedule') {
+        return '';
+    }
     return val;
 }
 
 export function normalizeHostKey(raw) {
-    let val = normText(raw).replace(/^host\s*:\s*/i, '').trim();
+    const val = normText(raw).replace(/^host\s*:\s*/i, '').trim();
     if (!val || val === '-' || val === 'unknown') return '';
     return val;
 }
@@ -71,11 +84,9 @@ export function normalizeHostKey(raw) {
 export function normalizeDateYmd(raw, timestampFallback = null) {
     const text = String(raw ?? '').trim();
     if (text) {
-        // YYYY-MM-DD or "YYYY-MM-DD Friday"
         const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
         if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
 
-        // DD/MM/YYYY or DD/MM/YY or DD-MM-YYYY
         const dmy = text.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
         if (dmy) {
             const dd = dmy[1].padStart(2, '0');
@@ -232,6 +243,19 @@ export function parseMcrLogActivity(msg) {
 }
 
 /**
+ * Returns true ONLY if an enriched MCR log belongs to an actual live streaming session
+ * (excludes SYSTEM, SYSTEM FATAL, IDLE_MODE, and non-live administrative logs).
+ */
+export function isLiveStreamingMcrLog(enrichedLog) {
+    if (!enrichedLog || typeof enrichedLog !== 'object') return false;
+    if (!LIVE_MCR_ACTIVITY_TYPES.has(enrichedLog.activityType)) return false;
+    if (!normalizeBrandKey(enrichedLog.brand)) return false;
+    if (!normalizeStudioKey(enrichedLog.studio)) return false;
+    if (!enrichedLog.date) return false;
+    return true;
+}
+
+/**
  * Enrich raw MCR `orbiz_help_logs` entries with studio registry, context inheritance
  * (for ACKNOWLEDGED / Duration follow-up events), and `fids_data` schedule context.
  */
@@ -258,10 +282,10 @@ export function enrichMcrLogs(rawLogs = [], fidsSchedules = [], studioRegistry =
         const prevCtx = studioKey ? lastContextByStudioDate.get(ctxKey) : null;
 
         let brand = String(log.brand ?? '').trim();
-        if ((!brand || brand === '-' || brand.toUpperCase() === 'IDLE_MODE') && prevCtx?.brand) {
+        if (!normalizeBrandKey(brand) && prevCtx?.brand) {
             brand = prevCtx.brand;
         }
-        if (brand.toUpperCase() === 'IDLE_MODE') brand = '';
+        if (!normalizeBrandKey(brand)) brand = '';
 
         let liveId = String(log.liveId ?? parsed.liveIdFromMsg ?? '').trim();
         if ((!liveId || liveId === '-') && prevCtx?.liveId) {
@@ -274,7 +298,6 @@ export function enrichMcrLogs(rawLogs = [], fidsSchedules = [], studioRegistry =
             host = '';
         }
 
-        // Match against fids_data schedule for exact Jam, Platform, Location, Group, Host fallback
         const logMinutes = timeToMinutes(log.time);
         const fidsMatch = findMatchingFidsSchedule(fidsSchedules, {
             dateYmd,
@@ -288,8 +311,9 @@ export function enrichMcrLogs(rawLogs = [], fidsSchedules = [], studioRegistry =
 
         let scheduleTime = '';
         if (fidsMatch?.time) {
-            const start = normalizeScheduleTimeRange(`${fidsMatch.time} - ${computeEndTimeFromStartAndDuration(fidsMatch.time, fidsMatch.duration)}`);
-            scheduleTime = start;
+            scheduleTime = normalizeScheduleTimeRange(
+                `${fidsMatch.time} - ${computeEndTimeFromStartAndDuration(fidsMatch.time, fidsMatch.duration)}`
+            );
         }
         if (!scheduleTime && liveId) {
             scheduleTime = parseTimeRangeFromLiveId(liveId);
@@ -353,7 +377,6 @@ function findMatchingFidsSchedule(schedules, { dateYmd, studioKey, brand, logMin
 
     if (candidates.length === 0) return null;
 
-    // 1. Active time window + optional brand match
     if (logMinutes !== null) {
         const inWindow = candidates.filter((s) => {
             const start = timeToMinutes(s.time);
@@ -371,7 +394,6 @@ function findMatchingFidsSchedule(schedules, { dateYmd, studioKey, brand, logMin
         }
     }
 
-    // 2. Fallback: same date + studio + brand
     const brandKey = normalizeBrandKey(brand);
     if (brandKey) {
         const byBrand = candidates.find((s) => normalizeBrandKey(s.brand) === brandKey);
@@ -411,14 +433,11 @@ export function buildSevenKeyTuple(record) {
         sixKey: hasCore && platform
             ? `${brand}|${location}|${studio}|${host}|${date}|${platform}`
             : '',
-        fiveKeyNoHost: brand && location && studio && date && time
-            ? `${brand}|${location}|${studio}|${date}|${time}`
-            : '',
     };
 }
 
 /**
- * Normalizes a Firestore ORCA session document into a rich unified record.
+ * Normalizes a Firestore ORCA session document into a live-streaming record.
  */
 export function normalizeOrcaSessionRecord(log) {
     const date = normalizeDateYmd(log?.dateDay || log?.date, log?.timestamp);
@@ -437,7 +456,8 @@ export function normalizeOrcaSessionRecord(log) {
 
     return {
         id: String(log?.id || ''),
-        sourceType: 'orca',
+        syncKey: `orca:${String(log?.id || '').trim()}`,
+        hasAiData: true,
         location,
         organization: String(log?.organization || 'ORCA').trim(),
         date,
@@ -464,33 +484,95 @@ export function normalizeOrcaSessionRecord(log) {
     };
 }
 
+function summarizeMcrGroup(entries) {
+    let manualHelpCount = 0;
+    let manualHelpSeconds = 0;
+    let micSilenceCount = 0;
+    let micSilenceSeconds = 0;
+    let backupCount = 0;
+    let backupSeconds = 0;
+    let acknowledgeCount = 0;
+    let directMessageCount = 0;
+    const summaries = [];
+    const mcrLogIds = [];
+    const liveIdsSet = new Set();
+
+    for (const log of entries) {
+        mcrLogIds.push(log.id);
+        if (log.liveId && log.liveId !== '-') liveIdsSet.add(log.liveId);
+
+        switch (log.activityType) {
+            case 'MANUAL HELP':
+                manualHelpCount++;
+                manualHelpSeconds += log.durationSec || 0;
+                summaries.push(`MANUAL HELP (${log.durationSec}s @ ${log.eventTime})`);
+                break;
+            case 'MANUAL HELP TRIGGER':
+                summaries.push(`MANUAL HELP TRIGGER (@ ${log.eventTime})`);
+                break;
+            case 'MIC SILENCE':
+                micSilenceCount++;
+                micSilenceSeconds += log.durationSec || 0;
+                summaries.push(`MIC SILENCE (${log.durationSec}s @ ${log.eventTime})`);
+                break;
+            case 'IZIN BACKUP':
+                backupCount++;
+                backupSeconds += log.durationSec || 0;
+                summaries.push(`BACKUP (${log.durationSec}s @ ${log.eventTime})`);
+                break;
+            case 'IZIN BACKUP START':
+                summaries.push(`BACKUP START (@ ${log.eventTime})`);
+                break;
+            case 'ACKNOWLEDGE':
+                acknowledgeCount++;
+                break;
+            case 'PESAN OPERATOR':
+                directMessageCount++;
+                summaries.push(`DM (@ ${log.eventTime})`);
+                break;
+            default:
+                break;
+        }
+    }
+
+    return {
+        mcrLogCount: entries.length,
+        mcrManualHelpCount: manualHelpCount,
+        mcrManualHelpSeconds: manualHelpSeconds,
+        mcrMicSilenceCount: micSilenceCount,
+        mcrMicSilenceSeconds: micSilenceSeconds,
+        mcrBackupCount: backupCount,
+        mcrBackupSeconds: backupSeconds,
+        mcrAcknowledgeCount: acknowledgeCount,
+        mcrDirectMessageCount: directMessageCount,
+        mcrLiveIds: Array.from(liveIdsSet).join(', ') || '-',
+        mcrActivitiesSummary: summaries.join('; ') || '-',
+        mcrLogIds,
+    };
+}
+
 /**
- * Join ORCA AI Monitoring sessions and enriched MCR Logs using the 7-key identity:
- * (Brand, Location, Studio, Host, Tanggal, Jam, Platform).
+ * Join ORCA AI Monitoring live sessions and live-streaming MCR logs into ONE unified table
+ * based on the 7 keys: (Brand, Location, Studio, Host, Tanggal, Jam, Platform).
  *
- * Returns:
- * - unifiedSessions: all ORCA sessions enriched with matched MCR log metrics
- * - mcrLogs: all MCR log rows annotated with matched ORCA session ID & sync status
- * - unmatchedMcrLogs: MCR logs that did not match any loaded ORCA session
- * - stats: summary counts
+ * Non-live MCR events (SYSTEM, IDLE_MODE, etc.) are excluded.
  */
 export function syncOrcaAndMcrData(orcaRawLogs = [], mcrRawLogs = [], fidsSchedules = [], studioRegistry = [], options = {}) {
     const allowFlexibleTime = options.allowFlexibleTime !== false;
 
     const orcaSessions = (Array.isArray(orcaRawLogs) ? orcaRawLogs : [])
-        .filter((l) => l && typeof l === 'object')
+        .filter((l) => l && typeof l === 'object' && normalizeBrandKey(l.brand))
         .map(normalizeOrcaSessionRecord);
 
-    const mcrEnriched = enrichMcrLogs(mcrRawLogs, fidsSchedules, studioRegistry);
+    const allEnrichedMcr = enrichMcrLogs(mcrRawLogs, fidsSchedules, studioRegistry);
+    const liveMcrLogs = allEnrichedMcr.filter(isLiveStreamingMcrLog);
+    const excludedNonLiveMcrCount = allEnrichedMcr.length - liveMcrLogs.length;
 
-    // Index ORCA sessions by 7-key and 6-key (without Jam)
     const orcaBySevenKey = new Map();
     const orcaBySixKey = new Map();
-    const orcaMeta = new Map();
 
     for (const sess of orcaSessions) {
         const tuple = buildSevenKeyTuple(sess);
-        orcaMeta.set(sess.id, tuple);
         if (tuple.sevenKey) {
             if (!orcaBySevenKey.has(tuple.sevenKey)) orcaBySevenKey.set(tuple.sevenKey, []);
             orcaBySevenKey.get(tuple.sevenKey).push(sess);
@@ -501,15 +583,14 @@ export function syncOrcaAndMcrData(orcaRawLogs = [], mcrRawLogs = [], fidsSchedu
         }
     }
 
-    // Track matched MCR logs per ORCA session
     const mcrMatchesByOrcaId = new Map();
-    const annotatedMcrLogs = [];
-    let matchedMcrCount = 0;
+    const unmatchedLiveMcr = [];
+    let matchedMcrLogCount = 0;
 
-    for (const mLog of mcrEnriched) {
+    for (const mLog of liveMcrLogs) {
         const tuple = buildSevenKeyTuple(mLog);
         let matchedOrca = null;
-        let matchType = 'unmatched';
+        let matchType = 'mcr_only';
 
         if (tuple.sevenKey && orcaBySevenKey.has(tuple.sevenKey)) {
             matchedOrca = orcaBySevenKey.get(tuple.sevenKey)[0];
@@ -523,110 +604,119 @@ export function syncOrcaAndMcrData(orcaRawLogs = [], mcrRawLogs = [], fidsSchedu
         }
 
         if (matchedOrca) {
-            matchedMcrCount++;
+            matchedMcrLogCount++;
             if (!mcrMatchesByOrcaId.has(matchedOrca.id)) {
                 mcrMatchesByOrcaId.set(matchedOrca.id, []);
             }
             mcrMatchesByOrcaId.get(matchedOrca.id).push({ log: mLog, matchType });
+        } else {
+            unmatchedLiveMcr.push(mLog);
         }
-
-        annotatedMcrLogs.push({
-            ...mLog,
-            matchedOrcaId: matchedOrca ? matchedOrca.id : null,
-            syncMatchType: matchType,
-        });
     }
 
-    // Build unified ORCA sessions enriched with aggregated MCR log metrics
-    let matchedOrcaCount = 0;
-    const unifiedSessions = orcaSessions.map((sess) => {
+    // 1. Unified rows anchored on ORCA live sessions (matched ORCA+MCR + ORCA-only)
+    let matchedSessionCount = 0;
+    const unifiedLiveSessions = orcaSessions.map((sess) => {
         const matches = mcrMatchesByOrcaId.get(sess.id) || [];
-        if (matches.length > 0) matchedOrcaCount++;
+        const hasExact = matches.some((m) => m.matchType === 'exact_7key');
+        if (matches.length > 0) matchedSessionCount++;
 
-        let manualHelpCount = 0;
-        let manualHelpSeconds = 0;
-        let micSilenceCount = 0;
-        let micSilenceSeconds = 0;
-        let backupCount = 0;
-        let backupSeconds = 0;
-        let acknowledgeCount = 0;
-        let systemCount = 0;
-        let hasExact = false;
-
-        const summaries = [];
-        const mcrLogIds = [];
-
-        for (const { log, matchType } of matches) {
-            mcrLogIds.push(log.id);
-            if (matchType === 'exact_7key') hasExact = true;
-
-            switch (log.activityType) {
-                case 'MANUAL HELP':
-                    manualHelpCount++;
-                    manualHelpSeconds += log.durationSec || 0;
-                    summaries.push(`MANUAL HELP (${log.durationSec}s @ ${log.eventTime})`);
-                    break;
-                case 'MANUAL HELP TRIGGER':
-                    summaries.push(`MANUAL HELP TRIGGERED (@ ${log.eventTime})`);
-                    break;
-                case 'MIC SILENCE':
-                    micSilenceCount++;
-                    micSilenceSeconds += log.durationSec || 0;
-                    summaries.push(`MIC SILENCE (${log.durationSec}s @ ${log.eventTime})`);
-                    break;
-                case 'IZIN BACKUP':
-                    backupCount++;
-                    backupSeconds += log.durationSec || 0;
-                    summaries.push(`BACKUP (${log.durationSec}s @ ${log.eventTime})`);
-                    break;
-                case 'ACKNOWLEDGE':
-                    acknowledgeCount++;
-                    break;
-                case 'SYSTEM':
-                    systemCount++;
-                    summaries.push(`SYSTEM (@ ${log.eventTime})`);
-                    break;
-                default:
-                    summaries.push(`${log.activityType} (@ ${log.eventTime})`);
-                    break;
-            }
-        }
-
-        const syncMatchType = matches.length === 0
-            ? 'orca_only'
-            : (hasExact ? 'exact_7key' : 'flexible_6key');
+        const summary = summarizeMcrGroup(matches.map((m) => m.log));
+        const tuple = buildSevenKeyTuple(sess);
 
         return {
             ...sess,
-            syncMatchType,
-            mcrLogCount: matches.length,
-            mcrManualHelpCount: manualHelpCount,
-            mcrManualHelpSeconds: manualHelpSeconds,
-            mcrMicSilenceCount: micSilenceCount,
-            mcrMicSilenceSeconds: micSilenceSeconds,
-            mcrBackupCount: backupCount,
-            mcrBackupSeconds: backupSeconds,
-            mcrAcknowledgeCount: acknowledgeCount,
-            mcrSystemCount: systemCount,
-            mcrLiveIds: [...new Set(matches.map((m) => m.log.liveId).filter((v) => v && v !== '-'))].join(', ') || '-',
-            mcrActivitiesSummary: summaries.join('; ') || '-',
-            mcrLogIds,
+            id: sess.syncKey,
+            orcaSessionId: sess.id,
+            sevenKey: tuple.sevenKey,
+            hasAiData: true,
+            hasMcrData: matches.length > 0,
+            syncMatchType: matches.length === 0 ? 'orca_only' : (hasExact ? 'exact_7key' : 'flexible_6key'),
+            ...summary,
         };
     });
 
-    const unmatchedMcrLogs = annotatedMcrLogs.filter((l) => !l.matchedOrcaId);
+    // 2. Group remaining live-streaming MCR logs by 7-key session into unified rows (MCR Live Saja)
+    const mcrGroups = new Map();
+    for (const mLog of unmatchedLiveMcr) {
+        const tuple = buildSevenKeyTuple(mLog);
+        const groupKey = tuple.sevenKey || [
+            normalizeBrandKey(mLog.brand),
+            normalizeLocationKey(mLog.location),
+            normalizeStudioKey(mLog.studio),
+            normalizeHostKey(mLog.host) || '-',
+            mLog.date,
+            normalizeScheduleTimeRange(mLog.scheduleTime) || mLog.liveId || '-',
+            normalizePlatformKey(mLog.platform) || '-',
+        ].join('|');
+
+        if (!mcrGroups.has(groupKey)) {
+            mcrGroups.set(groupKey, { first: mLog, groupKey, sevenKey: tuple.sevenKey, logs: [] });
+        }
+        mcrGroups.get(groupKey).logs.push(mLog);
+    }
+
+    let mcrOnlySessionCount = 0;
+    for (const grp of mcrGroups.values()) {
+        mcrOnlySessionCount++;
+        const first = grp.first;
+        const summary = summarizeMcrGroup(grp.logs);
+        const syncKey = `mcr:${grp.groupKey}`;
+
+        unifiedLiveSessions.push({
+            id: syncKey,
+            syncKey,
+            orcaSessionId: '-',
+            sevenKey: grp.sevenKey,
+            hasAiData: false,
+            hasMcrData: true,
+            syncMatchType: 'mcr_only',
+            location: first.location,
+            organization: first.organization,
+            date: first.date,
+            scheduleTime: first.scheduleTime,
+            studio: first.studio,
+            brand: first.brand,
+            platform: first.platform,
+            host: first.host,
+            programSchedule: '-',
+            timestamp: first.timestamp ? new Date(first.timestamp).toISOString() : '',
+            totalDurationSec: null,
+            faceDetectedSec: null,
+            faceDetectedPct: null,
+            facingCameraSec: null,
+            facingCameraPct: null,
+            headDownSec: null,
+            headDownPct: null,
+            notFacingSec: null,
+            notFacingPct: null,
+            offFrameSec: null,
+            offFramePct: null,
+            speakingSec: null,
+            speakingPct: null,
+            ...summary,
+        });
+    }
+
+    // Sort newest live streaming sessions first
+    unifiedLiveSessions.sort((a, b) => {
+        const dCmp = String(b.date || '').localeCompare(String(a.date || ''));
+        if (dCmp !== 0) return dCmp;
+        const tCmp = String(b.scheduleTime || '').localeCompare(String(a.scheduleTime || ''));
+        if (tCmp !== 0) return tCmp;
+        return String(a.studio || '').localeCompare(String(b.studio || ''), undefined, { numeric: true });
+    });
 
     return {
-        unifiedSessions,
-        mcrLogs: annotatedMcrLogs,
-        unmatchedMcrLogs,
+        unifiedLiveSessions,
         stats: {
-            totalOrca: unifiedSessions.length,
-            totalMcrLogs: annotatedMcrLogs.length,
-            matchedOrcaCount,
-            matchedMcrCount,
-            orcaOnlyCount: unifiedSessions.length - matchedOrcaCount,
-            mcrOnlyCount: unmatchedMcrLogs.length,
+            totalLiveSessions: unifiedLiveSessions.length,
+            matchedSessionCount,
+            orcaOnlyCount: orcaSessions.length - matchedSessionCount,
+            mcrOnlySessionCount,
+            totalLiveMcrLogs: liveMcrLogs.length,
+            matchedMcrLogCount,
+            excludedNonLiveMcrCount,
         },
     };
 }

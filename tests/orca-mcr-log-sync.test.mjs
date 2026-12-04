@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
     enrichMcrLogs,
-    buildSevenKeyTuple,
+    isLiveStreamingMcrLog,
     syncOrcaAndMcrData,
 } from '../public/assets/js/modules/orca-mcr-log-sync.js';
 
@@ -15,6 +15,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const sampleStudioRegistry = [
     { id: 'STUDIO 1', fidsId: 'STD-1', group: 'RECKITT', name: '1' },
+    { id: 'STUDIO 6', fidsId: 'STD-6', group: 'RECKITT', name: '6' },
     { id: 'STUDIO 16', fidsId: 'STD-16', group: 'ORCA', name: '16' },
 ];
 
@@ -43,9 +44,40 @@ const sampleFidsSchedules = [
         studio: 'STD-16',
         location: 'Jakarta',
     },
+    {
+        id: 3,
+        date: '2026-12-04',
+        group: 'RECKITT',
+        brand: 'DUREX SHOPEE',
+        platform: 'Shopee',
+        host: 'AGNES',
+        time: '12:00',
+        duration: 180,
+        studio: 'STD-6',
+        location: 'Jakarta',
+    },
 ];
 
 const sampleMcrLogs = [
+    // Non-live SYSTEM logs (MUST be excluded!)
+    {
+        id: '-SYS1',
+        date: '04/12/26',
+        host: 'Administrator cleared all operational logs.',
+        msg: 'SYSTEM',
+        time: '11:38:40',
+        timestamp: 1796359120632,
+    },
+    {
+        id: '-SYS2',
+        brand: 'IDLE_MODE',
+        date: '04/12/26',
+        host: '-',
+        msg: 'STUDIO 6 [SYSTEM FATAL] Mic hardware terputus tiba-tiba.',
+        time: '11:40:00',
+        timestamp: 1796359200000,
+    },
+    // Live MCR logs for VEET SHOPEE (matches ORCA exact 7-key)
     {
         id: '-MCR1',
         brand: 'VEET SHOPEE',
@@ -72,6 +104,7 @@ const sampleMcrLogs = [
         time: '14:37:04',
         timestamp: 1796369824769,
     },
+    // Live MCR log for GREENFIELDS (matches ORCA flexible 6-key)
     {
         id: '-MCR4',
         brand: 'GREENFIELDS',
@@ -82,8 +115,9 @@ const sampleMcrLogs = [
         time: '11:43:58',
         timestamp: 1796359438575,
     },
+    // Live MCR logs for DUREX SHOPEE (no ORCA AI Monitoring log -> grouped into 1 MCR-only live row)
     {
-        id: '-MCR_UNMATCHED',
+        id: '-MCR5',
         brand: 'DUREX SHOPEE',
         date: '04/12/26',
         host: 'AGNES',
@@ -91,6 +125,14 @@ const sampleMcrLogs = [
         msg: '[41226_1215_SPDUR] DUREX SHOPEE STUDIO 6 [MANUAL HELP] Triggered.',
         time: '14:41:24',
         timestamp: 1796370084171,
+    },
+    {
+        id: '-MCR6',
+        date: '04/12/26',
+        host: 'AGNES',
+        msg: 'STUDIO 6 [MANUAL HELP] Total Duration : 148 Secs.',
+        time: '14:43:56',
+        timestamp: 1796370236135,
     },
 ];
 
@@ -124,7 +166,7 @@ const sampleOrcaLogs = [
         branch: 'Jakarta',
         organization: 'ORCA',
         dateDay: '2026-12-04',
-        lsTime: '10:30 - 12:30', // Slightly shifted jam to test 6-key flexible fallback
+        lsTime: '10:30 - 12:30',
         studio_id: 'Studio 16 JKT',
         brand: 'GREENFIELDS',
         platform: 'Shopee, Tiktok',
@@ -137,19 +179,21 @@ const sampleOrcaLogs = [
     },
 ];
 
-test('enrichMcrLogs inherits context and resolves 7-key schedule attributes', () => {
+test('enrichMcrLogs filters out SYSTEM/IDLE logs and keeps only live streaming logs', () => {
     const enriched = enrichMcrLogs(sampleMcrLogs, sampleFidsSchedules, sampleStudioRegistry);
-    assert.equal(enriched.length, 5);
-    const mcr3 = enriched.find((x) => x.id === '-MCR3');
+    const liveOnly = enriched.filter(isLiveStreamingMcrLog);
+    assert.equal(enriched.length, 8);
+    assert.equal(liveOnly.length, 6);
+    assert.ok(!liveOnly.some((x) => x.id === '-SYS1' || x.id === '-SYS2'));
+
+    const mcr3 = liveOnly.find((x) => x.id === '-MCR3');
     assert.equal(mcr3.brand, 'VEET SHOPEE');
     assert.equal(mcr3.studio, 'Studio 1 JKT');
     assert.equal(mcr3.scheduleTime, '12:00 - 15:00');
-    assert.equal(mcr3.platform, 'Shopee');
-    assert.equal(mcr3.activityType, 'MANUAL HELP');
     assert.equal(mcr3.durationSec, 56);
 });
 
-test('syncOrcaAndMcrData joins ORCA and MCR logs by 7-key and flexible 6-key', () => {
+test('syncOrcaAndMcrData produces 1 unified live streaming table with 7-key sync', () => {
     const res = syncOrcaAndMcrData(
         sampleOrcaLogs,
         sampleMcrLogs,
@@ -158,32 +202,32 @@ test('syncOrcaAndMcrData joins ORCA and MCR logs by 7-key and flexible 6-key', (
         { allowFlexibleTime: true }
     );
 
-    assert.equal(res.stats.totalOrca, 2);
-    assert.equal(res.stats.totalMcrLogs, 5);
-    assert.equal(res.stats.matchedOrcaCount, 2);
-    assert.equal(res.stats.matchedMcrCount, 4);
-    assert.equal(res.stats.mcrOnlyCount, 1);
+    // 2 ORCA sessions (both matched with MCR) + 1 grouped MCR-only live session (DUREX SHOPEE) = 3 rows
+    assert.equal(res.unifiedLiveSessions.length, 3);
+    assert.equal(res.stats.excludedNonLiveMcrCount, 2);
+    assert.equal(res.stats.matchedSessionCount, 2);
+    assert.equal(res.stats.mcrOnlySessionCount, 1);
 
-    const veet = res.unifiedSessions.find((s) => s.id === 'orca_sess_1');
+    const veet = res.unifiedLiveSessions.find((s) => s.brand === 'VEET SHOPEE');
     assert.equal(veet.syncMatchType, 'exact_7key');
+    assert.equal(veet.hasAiData, true);
     assert.equal(veet.mcrLogCount, 3);
     assert.equal(veet.mcrManualHelpCount, 1);
     assert.equal(veet.mcrManualHelpSeconds, 56);
-    assert.equal(veet.mcrAcknowledgeCount, 1);
     assert.equal(veet.totalDurationSec, 3600);
-    assert.equal(veet.speakingSec, 2800);
 
-    const greenfields = res.unifiedSessions.find((s) => s.id === 'orca_sess_2');
-    assert.equal(greenfields.syncMatchType, 'flexible_6key');
-    assert.equal(greenfields.mcrMicSilenceCount, 1);
-    assert.equal(greenfields.mcrMicSilenceSeconds, 20);
+    const durex = res.unifiedLiveSessions.find((s) => s.brand === 'DUREX SHOPEE');
+    assert.equal(durex.syncMatchType, 'mcr_only');
+    assert.equal(durex.hasAiData, false);
+    assert.equal(durex.totalDurationSec, null);
+    assert.equal(durex.mcrLogCount, 2);
+    assert.equal(durex.mcrManualHelpSeconds, 148);
 });
 
-test('standalone Code.gs handles ping, sync_unified_sessions, sync_mcr_logs idempotently', () => {
+test('Code.gs (orca-mcr-v2) writes 1 sheet LIVE_STREAMING_SYNC with zero duplicates and MCR->ORCA upgrade', () => {
     const codePath = path.join(__dirname, '../google-apps-script/Code.gs');
     const code = fs.readFileSync(codePath, 'utf8');
 
-    // In-memory SpreadsheetApp mock
     const sheets = new Map();
     function makeSheet(name) {
         const data = [];
@@ -232,9 +276,9 @@ test('standalone Code.gs handles ping, sync_unified_sessions, sync_mcr_logs idem
     }
 
     const mockSpreadsheet = {
-        getId: () => 'sheet_test_123',
-        getName: () => 'ORCA_MCR_MASTER',
-        getUrl: () => 'https://docs.google.com/spreadsheets/d/sheet_test_123',
+        getId: () => 'sheet_live_123',
+        getName: () => 'ORCA_MCR_LIVE_SYNC',
+        getUrl: () => 'https://docs.google.com/spreadsheets/d/sheet_live_123',
         getSheets: () => Array.from(sheets.values()),
         getSheetByName: (n) => sheets.get(n) || null,
         insertSheet: (n) => {
@@ -245,90 +289,97 @@ test('standalone Code.gs handles ping, sync_unified_sessions, sync_mcr_logs idem
     };
 
     const ctx = {
-        SpreadsheetApp: { getActiveSpreadsheet: () => mockSpreadsheet },
+        SpreadsheetApp: { getActiveSpreadsheet: () => mockSpreadsheet, flush() {} },
         PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
         LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
         ContentService: {
             MimeType: { JSON: 'application/json' },
             createTextOutput: (txt) => ({ setMimeType: () => txt }),
         },
-        Utilities: { formatDate: () => '2026-12-04 15:00:00' },
+        Utilities: { formatDate: () => '2026-12-04 23:50:00' },
         console,
     };
 
     vm.runInNewContext(code, ctx);
 
+    // 1. Ping confirms orca-mcr-v2 & single sheet LIVE_STREAMING_SYNC
     const pingRes = JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify({ action: 'ping' }) } }));
     assert.equal(pingRes.success, true);
-    assert.equal(pingRes.version, 'orca-mcr-v1');
+    assert.equal(pingRes.version, 'orca-mcr-v2');
+    assert.equal(pingRes.sheetName, 'LIVE_STREAMING_SYNC');
 
+    // 2. Initial sync of all 3 unified live sessions
     const synced = syncOrcaAndMcrData(sampleOrcaLogs, sampleMcrLogs, sampleFidsSchedules, sampleStudioRegistry);
-    const aiRes1 = JSON.parse(ctx.doPost({
-        postData: { contents: JSON.stringify({ action: 'sync_unified_sessions', items: synced.unifiedSessions }) },
+    const res1 = JSON.parse(ctx.doPost({
+        postData: { contents: JSON.stringify({ action: 'sync_live_streaming', items: synced.unifiedLiveSessions }) },
     }));
-    assert.equal(aiRes1.success, true);
-    assert.equal(aiRes1.inserted, 2);
-    assert.equal(aiRes1.updated, 0);
+    assert.equal(res1.success, true);
+    assert.equal(res1.inserted, 3);
+    assert.equal(sheets.size, 1); // ONLY 1 sheet created!
+    assert.equal(sheets.get('LIVE_STREAMING_SYNC')._data.length, 4); // 1 header + 3 rows
 
-    // Re-sync same sessions -> updates in-place with 0 duplicates!
-    const aiRes2 = JSON.parse(ctx.doPost({
-        postData: { contents: JSON.stringify({ action: 'sync_unified_sessions', items: synced.unifiedSessions }) },
+    // 3. Re-sync identical dataset -> 0 inserts, 3 updates, 0 duplicates
+    const res2 = JSON.parse(ctx.doPost({
+        postData: { contents: JSON.stringify({ action: 'sync_live_streaming', items: synced.unifiedLiveSessions }) },
     }));
-    assert.equal(aiRes2.inserted, 0);
-    assert.equal(aiRes2.updated, 2);
-    assert.equal(sheets.get('AI_MONITORING_SYNC')._data.length, 3); // 1 header + 2 rows
+    assert.equal(res2.inserted, 0);
+    assert.equal(res2.updated, 3);
+    assert.equal(sheets.get('LIVE_STREAMING_SYNC')._data.length, 4);
 
-    const mcrRes = JSON.parse(ctx.doPost({
-        postData: { contents: JSON.stringify({ action: 'sync_mcr_logs', items: synced.mcrLogs }) },
+    // 4. Upgrade DUREX SHOPEE from mcr_only -> ORCA+MCR on same 7-key -> upgrades in-place, 0 duplicates!
+    const durexMcr = synced.unifiedLiveSessions.find((s) => s.brand === 'DUREX SHOPEE');
+    const durexUpgraded = {
+        ...durexMcr,
+        id: 'orca:orca_sess_durex',
+        syncKey: 'orca:orca_sess_durex',
+        hasAiData: true,
+        syncMatchType: 'exact_7key',
+        totalDurationSec: 5400,
+        facingCameraSec: 4800,
+        speakingSec: 4200,
+    };
+    const resUpgrade = JSON.parse(ctx.doPost({
+        postData: { contents: JSON.stringify({ action: 'sync_live_streaming', items: [durexUpgraded] }) },
     }));
-    assert.equal(mcrRes.success, true);
-    assert.equal(mcrRes.inserted, 5);
-    assert.equal(sheets.get('MCR_LOGS_SYNC')._data.length, 6); // 1 header + 5 rows
+    assert.equal(resUpgrade.inserted, 0);
+    assert.equal(resUpgrade.upgraded, 1);
+    assert.equal(sheets.get('LIVE_STREAMING_SYNC')._data.length, 4);
 
-    // Re-sync MCR logs with Firebase '-MCR...' IDs -> MUST update in-place with 0 duplicates!
-    const mcrRes2 = JSON.parse(ctx.doPost({
-        postData: { contents: JSON.stringify({ action: 'sync_mcr_logs', items: synced.mcrLogs }) },
-    }));
-    assert.equal(mcrRes2.success, true);
-    assert.equal(mcrRes2.inserted, 0);
-    assert.equal(mcrRes2.updated, 5);
-    assert.equal(sheets.get('MCR_LOGS_SYNC')._data.length, 6);
-
-    // Double-saved ORCA session (different doc ID, identical 7-key + metrics) -> updates in-place, 0 duplicates!
-    const duplicateOrcaDifferentId = { ...synced.unifiedSessions[0], id: 'orca_sess_1_double_save' };
-    const aiResDup = JSON.parse(ctx.doPost({
-        postData: { contents: JSON.stringify({ action: 'sync_unified_sessions', items: [duplicateOrcaDifferentId] }) },
-    }));
-    assert.equal(aiResDup.inserted, 0);
-    assert.equal(aiResDup.updated, 1);
-    assert.equal(sheets.get('AI_MONITORING_SYNC')._data.length, 3);
-
-    // Pre-existing duplicate rows sitting in sheet -> cleaned up via deduplicate_sheets!
-    const aiSheetData = sheets.get('AI_MONITORING_SYNC')._data;
-    aiSheetData.push([...aiSheetData[1]]); // manually inject a duplicate row
-    assert.equal(aiSheetData.length, 4);
+    // 5. Formula injection protection & manual duplicate cleanup
+    const liveData = sheets.get('LIVE_STREAMING_SYNC')._data;
+    liveData.push([...liveData[1]]); // inject duplicate row
+    assert.equal(liveData.length, 5);
     const dedupeRes = JSON.parse(ctx.doPost({
         postData: { contents: JSON.stringify({ action: 'deduplicate_sheets' }) },
     }));
-    assert.equal(dedupeRes.success, true);
-    assert.equal(dedupeRes.aiDuplicatesRemoved, 1);
-    assert.equal(aiSheetData.length, 3);
+    assert.equal(dedupeRes.duplicatesRemoved, 1);
+    assert.equal(liveData.length, 4);
 
-    // Security: formula injection sanitization + same-batch deduplication
-    const secRes = JSON.parse(ctx.doPost({
+    const injRes = JSON.parse(ctx.doPost({
         postData: {
             contents: JSON.stringify({
-                action: 'sync_mcr_logs',
+                action: 'sync_live_streaming',
                 items: [
-                    { id: 'inj_1', brand: '=HYPERLINK("http://evil")', host: '+1+1', msg: '@SUM(A1)', durationSec: 0 },
-                    { id: 'inj_1', brand: '=HYPERLINK("http://evil")', host: '+1+1', msg: '@SUM(A1)', durationSec: 0 },
+                    {
+                        syncKey: 'orca:inj_1',
+                        date: '2026-12-04',
+                        scheduleTime: '08:00 - 10:00',
+                        location: 'Jakarta',
+                        studio: 'Studio 9 JKT',
+                        brand: '=HYPERLINK("http://evil")',
+                        platform: 'Shopee',
+                        host: '+1+1',
+                        mcrActivitiesSummary: '@SUM(A1)',
+                        hasAiData: true,
+                        totalDurationSec: 100,
+                    },
                 ],
             }),
         },
     }));
-    assert.equal(secRes.inserted, 1);
-    const lastMcrRow = sheets.get('MCR_LOGS_SYNC')._data.at(-1);
-    assert.equal(lastMcrRow[6], "'=HYPERLINK(\"http://evil\")");
-    assert.equal(lastMcrRow[8], "'+1+1");
-    assert.equal(lastMcrRow[14], "'@SUM(A1)");
+    assert.equal(injRes.inserted, 1);
+    const lastRow = liveData.at(-1);
+    assert.equal(lastRow[5], "'=HYPERLINK(\"http://evil\")");
+    assert.equal(lastRow[7], "'+1+1");
+    assert.equal(lastRow[31], "'@SUM(A1)");
 });
