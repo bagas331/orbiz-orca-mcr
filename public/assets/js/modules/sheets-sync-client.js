@@ -212,11 +212,23 @@ export async function getActiveTargetKey(webhookUrl) {
     }
 }
 
+function dedupeItemsById(items) {
+    const byId = new Map();
+    for (const item of Array.isArray(items) ? items : []) {
+        if (!item || !item.id) continue;
+        const key = String(item.id).trim().replace(/^'/, '');
+        if (!key) continue;
+        byId.set(key, item);
+    }
+    return Array.from(byId.values());
+}
+
 async function sendInBatches(webhookUrl, action, items, batchSize, onProgress) {
-    const list = Array.isArray(items) ? items : [];
+    const list = dedupeItemsById(items);
     const allResults = [];
     let inserted = 0;
     let updated = 0;
+    let duplicatesRemoved = 0;
 
     for (let i = 0; i < list.length; i += batchSize) {
         const batch = list.slice(i, i + batchSize);
@@ -231,6 +243,7 @@ async function sendInBatches(webhookUrl, action, items, batchSize, onProgress) {
 
         inserted += Number(body.inserted || 0);
         updated += Number(body.updated || 0);
+        duplicatesRemoved += Number(body.duplicatesRemoved || 0);
         if (Array.isArray(body.results)) {
             allResults.push(...body.results);
         }
@@ -242,8 +255,26 @@ async function sendInBatches(webhookUrl, action, items, batchSize, onProgress) {
     return {
         inserted,
         updated,
+        duplicatesRemoved,
         totalProcessed: inserted + updated,
         results: allResults,
+    };
+}
+
+/**
+ * Triggers server-side deduplication on both AI_MONITORING_SYNC and MCR_LOGS_SYNC tabs.
+ */
+export async function deduplicateSpreadsheetSheets(webhookUrl) {
+    const body = await postToAppsScript(webhookUrl, { action: 'deduplicate_sheets' });
+    if (!body || !body.success) {
+        throw new Error(body?.message || 'Gagal membersihkan duplikat pada Google Spreadsheet.');
+    }
+    return {
+        success: true,
+        aiDuplicatesRemoved: Number(body.aiDuplicatesRemoved || 0),
+        mcrDuplicatesRemoved: Number(body.mcrDuplicatesRemoved || 0),
+        duplicatesRemoved: Number(body.duplicatesRemoved || 0),
+        message: body.message || 'Pembersihan duplikat selesai.',
     };
 }
 

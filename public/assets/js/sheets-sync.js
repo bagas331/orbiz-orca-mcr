@@ -23,7 +23,8 @@ import {
     pingSheetsWebhook,
     syncUnifiedSessionsToSheets,
     syncMcrLogsToSheets,
-} from './modules/sheets-sync-client.js?v=6';
+    deduplicateSpreadsheetSheets,
+} from './modules/sheets-sync-client.js?v=7';
 
 // Auth guard (Superadmin only)
 let authData = null;
@@ -49,6 +50,7 @@ const webhookUrlInput = document.getElementById('webhook-url');
 const btnSaveConfig = document.getElementById('btn-save-config');
 const btnTestWebhook = document.getElementById('btn-test-webhook');
 const btnCopyAppsScript = document.getElementById('btn-copy-apps-script');
+const btnDedupeSheets = document.getElementById('btn-dedupe-sheets');
 const btnClearLocalStatus = document.getElementById('btn-clear-local-status');
 const toggleFlexibleTime = document.getElementById('toggle-flexible-time');
 const toggleAutoSync = document.getElementById('toggle-auto-sync');
@@ -248,6 +250,33 @@ btnClearLocalStatus?.addEventListener('click', () => {
     clearLocalSyncStatusMap(activeTargetKey);
     renderActiveTable();
     showConfigFeedback('info', 'Status sync lokal di browser telah direset untuk spreadsheet aktif.');
+});
+
+btnDedupeSheets?.addEventListener('click', async () => {
+    if (isBusy) return;
+    const url = webhookUrlInput.value.trim();
+    if (!isValidSheetsWebhook(url)) {
+        showConfigFeedback('danger', 'Masukkan URL Google Apps Script (/exec) yang valid terlebih dahulu.');
+        return;
+    }
+
+    isBusy = true;
+    btnDedupeSheets.disabled = true;
+    btnDedupeSheets.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Membersihkan...';
+    updateSummaryStats();
+
+    try {
+        const res = await deduplicateSpreadsheetSheets(url);
+        showConfigFeedback('success', res.message);
+    } catch (err) {
+        showConfigFeedback('danger', err.message || 'Gagal membersihkan duplikat.');
+    } finally {
+        isBusy = false;
+        btnDedupeSheets.disabled = false;
+        btnDedupeSheets.innerHTML = '<i data-lucide="sparkles" style="width: 14px;"></i> Bersihkan Duplikat';
+        try { lucide.createIcons(); } catch {}
+        updateSummaryStats();
+    }
 });
 
 btnTestWebhook?.addEventListener('click', async () => {
@@ -764,6 +793,7 @@ btnResetFilters?.addEventListener('click', async () => {
 
 // Direct Sync to Google Spreadsheet via Apps Script (AI_MONITORING_SYNC + MCR_LOGS_SYNC)
 btnSyncAll?.addEventListener('click', async () => {
+    if (isBusy) return;
     const webhookUrl = webhookUrlInput.value.trim();
     if (!isValidSheetsWebhook(webhookUrl)) {
         showSyncBanner('danger', 'Masukkan dan simpan URL Web App Google Apps Script (/exec) terlebih dahulu.');
@@ -808,9 +838,12 @@ btnSyncAll?.addEventListener('click', async () => {
             });
         }
 
+        const totalDeduped = (aiSummary.duplicatesRemoved || 0) + (mcrSummary.duplicatesRemoved || 0);
+        const dedupeNote = totalDeduped > 0 ? ` (${totalDeduped} baris duplikat lama otomatis dibersihkan)` : '';
+
         showSyncBanner(
             'success',
-            `Berhasil dikirim ke Google Spreadsheet! Tab AI_MONITORING_SYNC: ${aiSummary.inserted} baru, ${aiSummary.updated} diperbarui. Tab MCR_LOGS_SYNC: ${mcrSummary.inserted} baru, ${mcrSummary.updated} diperbarui.`
+            `Berhasil dikirim ke Google Spreadsheet! Tab AI_MONITORING_SYNC: ${aiSummary.inserted} baru, ${aiSummary.updated} diperbarui. Tab MCR_LOGS_SYNC: ${mcrSummary.inserted} baru, ${mcrSummary.updated} diperbarui.${dedupeNote}`
         );
     } catch (err) {
         showSyncBanner('danger', `Gagal mengirim ke Google Spreadsheet: ${err.message}`);

@@ -6,10 +6,17 @@
  * disinkronkan berdasarkan 7 kunci (Brand, Location, Studio, Host, Tanggal,
  * Jam, Platform) langsung ke Google Spreadsheet tanpa perlu Tracker.
  *
+ * Anti-Duplikasi Berlapis:
+ * - Upsert berdasarkan Primary ID (ORCA Session ID / MCR Log ID) dengan
+ *   normalisasi ID Firebase (termasuk ID berawalan tanda '-').
+ * - Fallback pencocokan Content Fingerprint agar re-import / double-save
+ *   tidak membuat baris ganda.
+ * - Deduplikasi otomatis dalam batch & pembersihan baris duplikat lama di sheet.
+ *
  * Cara Pasang:
  * 1. Buka Google Spreadsheet tujuan -> Extensions -> Apps Script.
  * 2. Hapus kode lama, tempel seluruh kode ini, lalu Save.
- * 3. Klik Deploy -> New deployment -> Web app:
+ * 3. Klik Deploy -> New deployment (atau Manage deployments -> Edit -> New version) -> Web app:
  *    - Execute as: Me
  *    - Who has access: Anyone
  * 4. Salin URL Web App (/exec) dan tempel di halaman ORCA Sheet Sync.
@@ -152,8 +159,36 @@ function doPost(e) {
       });
     }
 
+    if (action === 'deduplicate_sheets') {
+      var dedupeRes = deduplicateAllSyncSheets(ss);
+      if (typeof SpreadsheetApp.flush === 'function') SpreadsheetApp.flush();
+      return createJsonResponse({
+        success: true,
+        version: SCRIPT_VERSION,
+        spreadsheetId: meta.spreadsheetId,
+        spreadsheetTitle: meta.spreadsheetTitle,
+        aiDuplicatesRemoved: dedupeRes.aiRemoved,
+        mcrDuplicatesRemoved: dedupeRes.mcrRemoved,
+        duplicatesRemoved: dedupeRes.totalRemoved,
+        message: dedupeRes.totalRemoved > 0
+          ? 'Berhasil menghapus ' + dedupeRes.totalRemoved + ' baris duplikat (AI: ' + dedupeRes.aiRemoved + ', MCR: ' + dedupeRes.mcrRemoved + ').'
+          : 'Semua tab sudah bersih (0 baris duplikat).',
+      });
+    }
+
     if (action === 'sync_unified_sessions') {
-      var resAi = upsertRowsById(ss, SHEET_AI_MONITORING, AI_HEADERS, payload.items || [], mapAiItemToRow, '#0F172A');
+      var resAi = upsertRowsWithDedupe(
+        ss,
+        SHEET_AI_MONITORING,
+        AI_HEADERS,
+        payload.items || [],
+        mapAiItemToRow,
+        buildAiFingerprintFromItem,
+        buildAiFingerprintFromRow,
+        '#0F172A',
+        [1, 2, AI_HEADERS.length]
+      );
+      if (typeof SpreadsheetApp.flush === 'function') SpreadsheetApp.flush();
       return createJsonResponse({
         success: true,
         version: SCRIPT_VERSION,
@@ -162,13 +197,25 @@ function doPost(e) {
         spreadsheetTitle: meta.spreadsheetTitle,
         inserted: resAi.inserted,
         updated: resAi.updated,
+        duplicatesRemoved: resAi.duplicatesRemoved,
         totalProcessed: resAi.totalProcessed,
         results: resAi.results,
       });
     }
 
     if (action === 'sync_mcr_logs') {
-      var resMcr = upsertRowsById(ss, SHEET_MCR_LOGS, MCR_HEADERS, payload.items || [], mapMcrItemToRow, '#1E293B');
+      var resMcr = upsertRowsWithDedupe(
+        ss,
+        SHEET_MCR_LOGS,
+        MCR_HEADERS,
+        payload.items || [],
+        mapMcrItemToRow,
+        buildMcrFingerprintFromItem,
+        buildMcrFingerprintFromRow,
+        '#1E293B',
+        [1, 2, 3, MCR_HEADERS.length]
+      );
+      if (typeof SpreadsheetApp.flush === 'function') SpreadsheetApp.flush();
       return createJsonResponse({
         success: true,
         version: SCRIPT_VERSION,
@@ -177,6 +224,7 @@ function doPost(e) {
         spreadsheetTitle: meta.spreadsheetTitle,
         inserted: resMcr.inserted,
         updated: resMcr.updated,
+        duplicatesRemoved: resMcr.duplicatesRemoved,
         totalProcessed: resMcr.totalProcessed,
         results: resMcr.results,
       });
@@ -236,6 +284,101 @@ function sanitizeCellText(value) {
     return "'" + str;
   }
   return str;
+}
+
+function normalizeIdKey(value) {
+  var str = String(value == null ? '' : value).trim();
+  if (str.charAt(0) === "'") {
+    str = str.substring(1).trim();
+  }
+  if (!str || str === '-') return '';
+  return str;
+}
+
+function normalizeCellKey(value) {
+  var str = String(value == null ? '' : value).trim();
+  if (str.charAt(0) === "'") {
+    str = str.substring(1).trim();
+  }
+  return str.replace(/\s+/g, ' ').toLowerCase();
+}
+
+function formatSheetDateKey(value) {
+  if (Object.prototype.toString.call(value) === '[object Date]') {
+    return Utilities.formatDate(value, 'Asia/Jakarta', 'yyyy-MM-dd');
+  }
+  return normalizeCellKey(value);
+}
+
+function formatSheetTimeKey(value) {
+  if (Object.prototype.toString.call(value) === '[object Date]') {
+    return Utilities.formatDate(value, 'Asia/Jakarta', 'HH:mm:ss');
+  }
+  return normalizeCellKey(value);
+}
+
+function buildAiFingerprintFromItem(item) {
+  var date = formatSheetDateKey(item.date);
+  var schedule = normalizeCellKey(item.scheduleTime);
+  var loc = normalizeCellKey(item.location);
+  var studio = normalizeCellKey(item.studio);
+  var brand = normalizeCellKey(item.brand);
+  var platform = normalizeCellKey(item.platform);
+  var host = normalizeCellKey(item.host);
+  if (!date || !brand) return '';
+  return [
+    date, schedule, loc, studio, brand, platform, host,
+    String(Math.round(Number(item.totalDurationSec || 0))),
+    String(Math.round(Number(item.facingCameraSec || 0))),
+    String(Math.round(Number(item.speakingSec || 0))),
+  ].join('|');
+}
+
+function buildAiFingerprintFromRow(row) {
+  var date = formatSheetDateKey(row[0]);
+  var schedule = normalizeCellKey(row[1]);
+  var loc = normalizeCellKey(row[2]);
+  var studio = normalizeCellKey(row[4]);
+  var brand = normalizeCellKey(row[5]);
+  var platform = normalizeCellKey(row[6]);
+  var host = normalizeCellKey(row[7]);
+  if (!date || !brand) return '';
+  return [
+    date, schedule, loc, studio, brand, platform, host,
+    String(Math.round(Number(row[9] || 0))),
+    String(Math.round(Number(row[12] || 0))),
+    String(Math.round(Number(row[20] || 0))),
+  ].join('|');
+}
+
+function buildMcrFingerprintFromItem(item) {
+  var date = formatSheetDateKey(item.date);
+  var evtTime = formatSheetTimeKey(item.eventTime);
+  var studio = normalizeCellKey(item.studio);
+  var host = normalizeCellKey(item.host);
+  var act = normalizeCellKey(item.activityType);
+  var msg = normalizeCellKey(item.msg);
+  if (!date && !msg) return '';
+  return [
+    date, evtTime, studio, host, act,
+    String(Math.round(Number(item.durationSec || 0))),
+    msg,
+  ].join('|');
+}
+
+function buildMcrFingerprintFromRow(row) {
+  var date = formatSheetDateKey(row[0]);
+  var evtTime = formatSheetTimeKey(row[1]);
+  var studio = normalizeCellKey(row[5]);
+  var host = normalizeCellKey(row[8]);
+  var act = normalizeCellKey(row[10]);
+  var msg = normalizeCellKey(row[14]);
+  if (!date && !msg) return '';
+  return [
+    date, evtTime, studio, host, act,
+    String(Math.round(Number(row[11] || 0))),
+    msg,
+  ].join('|');
 }
 
 function mapAiItemToRow(item, nowIso) {
@@ -298,7 +441,94 @@ function mapMcrItemToRow(item, nowIso) {
   ];
 }
 
-function upsertRowsById(ss, sheetName, headers, items, rowMapper, headerBg) {
+function applyPlainTextFormat(sheet, startRow, numRows, textCols) {
+  if (!textCols || textCols.length === 0 || numRows <= 0) return;
+  for (var i = 0; i < textCols.length; i++) {
+    var range = sheet.getRange(startRow, textCols[i], numRows, 1);
+    if (typeof range.setNumberFormat === 'function') {
+      range.setNumberFormat('@');
+    }
+  }
+}
+
+function scanAndCleanExistingSheet(sheet, headers, rowFingerprintFn) {
+  var idColIdx = headers.length - 1;
+  var existingRowById = Object.create(null);
+  var existingRowByFp = Object.create(null);
+  var duplicateRows = [];
+
+  var lastRow = sheet.getLastRow();
+  if (lastRow <= 1) {
+    return { existingRowById: existingRowById, existingRowByFp: existingRowByFp, duplicatesRemoved: 0 };
+  }
+
+  var allRows = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
+  for (var i = 0; i < allRows.length; i++) {
+    var rowNum = i + 2;
+    var row = allRows[i];
+    var idKey = normalizeIdKey(row[idColIdx]);
+    var fpKey = rowFingerprintFn ? rowFingerprintFn(row) : '';
+
+    var isDup = (idKey && Object.prototype.hasOwnProperty.call(existingRowById, idKey)) ||
+      (fpKey && Object.prototype.hasOwnProperty.call(existingRowByFp, fpKey));
+
+    if (isDup) {
+      duplicateRows.push(rowNum);
+    } else {
+      if (idKey) existingRowById[idKey] = rowNum;
+      if (fpKey) existingRowByFp[fpKey] = rowNum;
+    }
+  }
+
+  if (duplicateRows.length > 0 && typeof sheet.deleteRow === 'function') {
+    for (var d = duplicateRows.length - 1; d >= 0; d--) {
+      sheet.deleteRow(duplicateRows[d]);
+    }
+    // Re-index after deleting duplicate rows so row indices stay exact
+    existingRowById = Object.create(null);
+    existingRowByFp = Object.create(null);
+    var newLastRow = sheet.getLastRow();
+    if (newLastRow > 1) {
+      var cleanRows = sheet.getRange(2, 1, newLastRow - 1, headers.length).getValues();
+      for (var c = 0; c < cleanRows.length; c++) {
+        var rNum = c + 2;
+        var cId = normalizeIdKey(cleanRows[c][idColIdx]);
+        var cFp = rowFingerprintFn ? rowFingerprintFn(cleanRows[c]) : '';
+        if (cId) existingRowById[cId] = rNum;
+        if (cFp) existingRowByFp[cFp] = rNum;
+      }
+    }
+  }
+
+  return {
+    existingRowById: existingRowById,
+    existingRowByFp: existingRowByFp,
+    duplicatesRemoved: duplicateRows.length,
+  };
+}
+
+function deduplicateAllSyncSheets(ss) {
+  var aiRemoved = 0;
+  var mcrRemoved = 0;
+
+  var aiSheet = ss.getSheetByName(SHEET_AI_MONITORING);
+  if (aiSheet && aiSheet.getLastRow() > 1) {
+    aiRemoved = scanAndCleanExistingSheet(aiSheet, AI_HEADERS, buildAiFingerprintFromRow).duplicatesRemoved;
+  }
+
+  var mcrSheet = ss.getSheetByName(SHEET_MCR_LOGS);
+  if (mcrSheet && mcrSheet.getLastRow() > 1) {
+    mcrRemoved = scanAndCleanExistingSheet(mcrSheet, MCR_HEADERS, buildMcrFingerprintFromRow).duplicatesRemoved;
+  }
+
+  return {
+    aiRemoved: aiRemoved,
+    mcrRemoved: mcrRemoved,
+    totalRemoved: aiRemoved + mcrRemoved,
+  };
+}
+
+function upsertRowsWithDedupe(ss, sheetName, headers, items, rowMapper, itemFingerprintFn, rowFingerprintFn, headerBg, textCols) {
   if (!Array.isArray(items)) {
     throw new Error('Payload items harus berupa array.');
   }
@@ -307,23 +537,16 @@ function upsertRowsById(ss, sheetName, headers, items, rowMapper, headerBg) {
   }
 
   var sheet = getOrInitSheet(ss, sheetName, headers, headerBg);
-  var idColIdx = headers.length - 1;
   var nowIso = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss');
 
-  var existingRowById = Object.create(null);
-  var lastRow = sheet.getLastRow();
-  if (lastRow > 1) {
-    var idValues = sheet.getRange(2, idColIdx + 1, lastRow - 1, 1).getValues();
-    for (var i = 0; i < idValues.length; i++) {
-      var key = String(idValues[i][0] || '').trim();
-      if (key) {
-        existingRowById[key] = i + 2;
-      }
-    }
-  }
+  // Clean any pre-existing duplicates & build exact row indices
+  var scan = scanAndCleanExistingSheet(sheet, headers, rowFingerprintFn);
+  var existingRowById = scan.existingRowById;
+  var existingRowByFp = scan.existingRowByFp;
 
   var toAppend = [];
   var pendingAppendIdxById = Object.create(null);
+  var pendingAppendIdxByFp = Object.create(null);
   var updated = 0;
   var inserted = 0;
   var results = [];
@@ -331,19 +554,29 @@ function upsertRowsById(ss, sheetName, headers, items, rowMapper, headerBg) {
   for (var j = 0; j < items.length; j++) {
     var item = items[j];
     if (!item || !item.id) continue;
-    var itemId = String(item.id).trim();
+    var itemId = normalizeIdKey(item.id);
     if (!itemId) continue;
+
+    var itemFp = itemFingerprintFn ? itemFingerprintFn(item) : '';
     var rowValues = rowMapper(item, nowIso);
-    var targetRow = existingRowById[itemId];
+
+    var targetRow = existingRowById[itemId] || (itemFp ? existingRowByFp[itemFp] : 0) || 0;
 
     if (targetRow) {
+      applyPlainTextFormat(sheet, targetRow, 1, textCols);
       sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowValues]);
+      existingRowById[itemId] = targetRow;
+      if (itemFp) existingRowByFp[itemFp] = targetRow;
       updated++;
       results.push({ id: itemId, success: true, status: 'updated', row: targetRow });
     } else if (Object.prototype.hasOwnProperty.call(pendingAppendIdxById, itemId)) {
       toAppend[pendingAppendIdxById[itemId]].rowValues = rowValues;
+    } else if (itemFp && Object.prototype.hasOwnProperty.call(pendingAppendIdxByFp, itemFp)) {
+      toAppend[pendingAppendIdxByFp[itemFp]].rowValues = rowValues;
     } else {
-      pendingAppendIdxById[itemId] = toAppend.length;
+      var idx = toAppend.length;
+      pendingAppendIdxById[itemId] = idx;
+      if (itemFp) pendingAppendIdxByFp[itemFp] = idx;
       toAppend.push({ id: itemId, rowValues: rowValues });
     }
   }
@@ -351,6 +584,7 @@ function upsertRowsById(ss, sheetName, headers, items, rowMapper, headerBg) {
   if (toAppend.length > 0) {
     var startRow = sheet.getLastRow() + 1;
     var matrix = toAppend.map(function(x) { return x.rowValues; });
+    applyPlainTextFormat(sheet, startRow, matrix.length, textCols);
     sheet.getRange(startRow, 1, matrix.length, headers.length).setValues(matrix);
     for (var k = 0; k < toAppend.length; k++) {
       inserted++;
@@ -361,6 +595,7 @@ function upsertRowsById(ss, sheetName, headers, items, rowMapper, headerBg) {
   return {
     inserted: inserted,
     updated: updated,
+    duplicatesRemoved: scan.duplicatesRemoved,
     totalProcessed: inserted + updated,
     results: results,
   };

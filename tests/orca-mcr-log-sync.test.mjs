@@ -193,6 +193,9 @@ test('standalone Code.gs handles ping, sync_unified_sessions, sync_mcr_logs idem
             getLastColumn: () => (data[0] ? data[0].length : 0),
             setRowHeight() {},
             setFrozenRows() {},
+            deleteRow(rowNum) {
+                data.splice(rowNum - 1, 1);
+            },
             getRange(row, col, numRows, numCols) {
                 return {
                     getValues() {
@@ -221,6 +224,7 @@ test('standalone Code.gs handles ping, sync_unified_sessions, sync_mcr_logs idem
                     setFontWeight() {},
                     setHorizontalAlignment() {},
                     setVerticalAlignment() {},
+                    setNumberFormat() {},
                 };
             },
             _data: data,
@@ -280,6 +284,35 @@ test('standalone Code.gs handles ping, sync_unified_sessions, sync_mcr_logs idem
     assert.equal(mcrRes.success, true);
     assert.equal(mcrRes.inserted, 5);
     assert.equal(sheets.get('MCR_LOGS_SYNC')._data.length, 6); // 1 header + 5 rows
+
+    // Re-sync MCR logs with Firebase '-MCR...' IDs -> MUST update in-place with 0 duplicates!
+    const mcrRes2 = JSON.parse(ctx.doPost({
+        postData: { contents: JSON.stringify({ action: 'sync_mcr_logs', items: synced.mcrLogs }) },
+    }));
+    assert.equal(mcrRes2.success, true);
+    assert.equal(mcrRes2.inserted, 0);
+    assert.equal(mcrRes2.updated, 5);
+    assert.equal(sheets.get('MCR_LOGS_SYNC')._data.length, 6);
+
+    // Double-saved ORCA session (different doc ID, identical 7-key + metrics) -> updates in-place, 0 duplicates!
+    const duplicateOrcaDifferentId = { ...synced.unifiedSessions[0], id: 'orca_sess_1_double_save' };
+    const aiResDup = JSON.parse(ctx.doPost({
+        postData: { contents: JSON.stringify({ action: 'sync_unified_sessions', items: [duplicateOrcaDifferentId] }) },
+    }));
+    assert.equal(aiResDup.inserted, 0);
+    assert.equal(aiResDup.updated, 1);
+    assert.equal(sheets.get('AI_MONITORING_SYNC')._data.length, 3);
+
+    // Pre-existing duplicate rows sitting in sheet -> cleaned up via deduplicate_sheets!
+    const aiSheetData = sheets.get('AI_MONITORING_SYNC')._data;
+    aiSheetData.push([...aiSheetData[1]]); // manually inject a duplicate row
+    assert.equal(aiSheetData.length, 4);
+    const dedupeRes = JSON.parse(ctx.doPost({
+        postData: { contents: JSON.stringify({ action: 'deduplicate_sheets' }) },
+    }));
+    assert.equal(dedupeRes.success, true);
+    assert.equal(dedupeRes.aiDuplicatesRemoved, 1);
+    assert.equal(aiSheetData.length, 3);
 
     // Security: formula injection sanitization + same-batch deduplication
     const secRes = JSON.parse(ctx.doPost({
