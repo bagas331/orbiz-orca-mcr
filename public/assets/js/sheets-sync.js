@@ -32,7 +32,12 @@ try {
 } catch {
     authData = null;
 }
-const isAuthorizedSuperadmin = Boolean(authData && authData.role === 'superadmin');
+const isAuthorizedSuperadmin = Boolean(
+    authData && (
+        authData.role === 'superadmin' ||
+        (authData.role === 'admin' && String(authData.username || '').trim().toLowerCase() === 'admin')
+    )
+);
 if (!isAuthorizedSuperadmin) {
     window.location.href = 'login.html';
 }

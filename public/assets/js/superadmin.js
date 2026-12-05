@@ -3,7 +3,13 @@ import { populateBranchSelect, populateOrgSelect, BRANCHES, getBranch, applyBran
 
 // Check Auth
 const authData = JSON.parse(sessionStorage.getItem('orca_auth'));
-if (!authData || authData.role !== 'superadmin') {
+const canAccessSuperadmin = Boolean(
+    authData && (
+        authData.role === 'superadmin' ||
+        (authData.role === 'admin' && String(authData.username || '').trim().toLowerCase() === 'admin')
+    )
+);
+if (!canAccessSuperadmin) {
     window.location.href = 'login.html';
 }
 document.getElementById('display-user').textContent = authData.username;

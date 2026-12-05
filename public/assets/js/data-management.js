@@ -54,7 +54,12 @@ let sheetsLoaded = false;
 function activateTab(tab, updateUrl = true) {
     const resolved = VALID_TABS.includes(tab) ? tab : 'schedule';
     const isSchedule = resolved === 'schedule';
-    const canAccessSheets = authData?.role === 'superadmin';
+    const canAccessSheets = Boolean(
+        authData && (
+            authData.role === 'superadmin' ||
+            (authData.role === 'admin' && String(authData.username || '').trim().toLowerCase() === 'admin')
+        )
+    );
 
     btnTabSchedule?.classList.toggle('active', isSchedule);
     btnTabSchedule?.setAttribute('aria-selected', String(isSchedule));

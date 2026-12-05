@@ -68,12 +68,15 @@ loginForm.addEventListener('submit', async (e) => {
             const baseFile = nextParam.split(/[?#]/)[0].replace(/^\/+/, '');
             if (ALLOWED_NEXT_PAGES.has(baseFile)) {
                 const isAdminOrAbove = res.user.role === 'admin' || res.user.role === 'superadmin';
+                const canAccessSuperadmin =
+                    res.user.role === 'superadmin' ||
+                    (res.user.role === 'admin' && String(res.user.username || '').trim().toLowerCase() === 'admin');
                 const canVisit =
                     baseFile === 'index.html' ||
                     baseFile === 'monitor.html' ||
                     (baseFile === 'admin.html' && isAdminOrAbove) ||
                     (baseFile === 'data-management.html' && isAdminOrAbove) ||
-                    ((baseFile === 'superadmin.html' || baseFile === 'sheets-sync.html') && res.user.role === 'superadmin');
+                    ((baseFile === 'superadmin.html' || baseFile === 'sheets-sync.html') && canAccessSuperadmin);
                 if (canVisit) {
                     window.location.href = nextParam.replace(/^\/+/, '');
                     return;
