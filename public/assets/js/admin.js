@@ -267,19 +267,19 @@ btnSave.addEventListener('click', async () => {
     try {
         await uploadSchedule(scheduleData, branch, organization);
 
-        // Optional bidirectional safe upsert to MCR RTDB (`fids_data`)
+        // Optional bidirectional safe upsert to matching branch MCR RTDB (`fids_data`)
         if (getOrcaToMcrAutoSyncEnabled()) {
-            setMcrSyncStatus(`Menyinkronkan ${scheduleData.length} jadwal ke MCR...`, 'secondary');
+            setMcrSyncStatus(`Menyinkronkan ${scheduleData.length} jadwal ke MCR ${branch}...`, 'secondary');
             try {
                 const mcrRes = await syncOrcaSchedulesToMcr(scheduleData, branch, organization);
                 setMcrSyncStatus(
-                    `MCR Sync selesai: +${mcrRes.added} baru, ${mcrRes.updated} update, ${mcrRes.unchanged} sama (jadwal MCR lain tetap aman).`,
+                    `MCR ${branch} Sync selesai: +${mcrRes.added} baru, ${mcrRes.updated} update, ${mcrRes.unchanged} sama (jadwal MCR lain tetap aman).`,
                     'success'
                 );
             } catch (mcrErr) {
                 console.error('[ORCA->MCR Sync Error]', mcrErr);
                 setMcrSyncStatus(
-                    `Tersimpan di ORCA, namun sync ke MCR gagal: ${mcrErr?.message || mcrErr}`,
+                    `Tersimpan di ORCA, namun sync ke MCR ${branch} gagal: ${mcrErr?.message || mcrErr}`,
                     'danger'
                 );
             }
@@ -347,16 +347,16 @@ if (btnSyncToMcr) {
         if (!ok) return;
 
         btnSyncToMcr.disabled = true;
-        setMcrSyncStatus(`Menyinkronkan ${scheduleData.length} jadwal ke MCR...`, 'secondary');
+        setMcrSyncStatus(`Menyinkronkan ${scheduleData.length} jadwal ke MCR ${branch}...`, 'secondary');
         try {
             const res = await syncOrcaSchedulesToMcr(scheduleData, branch, organization);
             setMcrSyncStatus(
-                `Sync Manual ke MCR selesai: +${res.added} baru, ${res.updated} update, ${res.unchanged} sama.`,
+                `Sync Manual ke MCR ${branch} selesai: +${res.added} baru, ${res.updated} update, ${res.unchanged} sama.`,
                 'success'
             );
         } catch (err) {
             console.error('[ORCA->MCR Manual Sync Error]', err);
-            setMcrSyncStatus(`Gagal sync ke MCR: ${err?.message || err}`, 'danger');
+            setMcrSyncStatus(`Gagal sync ke MCR ${branch}: ${err?.message || err}`, 'danger');
         } finally {
             btnSyncToMcr.disabled = false;
         }

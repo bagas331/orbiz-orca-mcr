@@ -212,9 +212,15 @@ export function parseMcrLogActivity(msg) {
         activityType = 'MANUAL HELP';
         const m = msgUp.match(/DURATION\s*:\s*(\d+)/);
         if (m) durationSec = parseInt(m[1], 10);
+    } else if (/\-\s*FIXED\b/.test(msgUp)) {
+        // Bandung MCR format: "Studio 7 - Fixed (Dur: 01:25)"
+        activityType = 'MANUAL HELP';
+        const m = msgUp.match(/DUR:\s*(\d{1,2}):(\d{2})/);
+        if (m) durationSec = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
     } else if (msgUp.includes('[MANUAL HELP]') && msgUp.includes('TRIGGERED')) {
         activityType = 'MANUAL HELP TRIGGER';
-    } else if (msgUp.includes('[ACKNOWLEDGED]')) {
+    } else if (msgUp.includes('[ACKNOWLEDGED]') || /\-\s*ACKNOWLEDGED\b/.test(msgUp)) {
+        // Supports Jakarta "[ACKNOWLEDGED]" & Bandung "Studio 7 - Acknowledged"
         activityType = 'ACKNOWLEDGE';
     } else if (msgUp.includes('[BACKUP]') && msgUp.includes('FINISHED')) {
         activityType = 'IZIN BACKUP';
@@ -264,10 +270,18 @@ export function enrichMcrLogs(rawLogs = [], fidsSchedules = [], studioRegistry =
         .filter((l) => l && typeof l === 'object')
         .sort((a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0));
 
-    const regByKey = new Map();
+    const regByLocStudio = new Map();
+    const regByStudioFallback = new Map();
     for (const reg of Array.isArray(studioRegistry) ? studioRegistry : []) {
         const sKey = normalizeStudioKey(reg?.id || reg?.fidsId || reg?.name);
-        if (sKey) regByKey.set(sKey, reg);
+        if (!sKey) continue;
+        const rLoc = normalizeLocationKey(reg?.location || reg?.branch);
+        if (rLoc) {
+            regByLocStudio.set(`${rLoc}|${sKey}`, reg);
+        }
+        if (!regByStudioFallback.has(sKey)) {
+            regByStudioFallback.set(sKey, reg);
+        }
     }
 
     const lastContextByStudioDate = new Map();
@@ -277,8 +291,12 @@ export function enrichMcrLogs(rawLogs = [], fidsSchedules = [], studioRegistry =
         const parsed = parseMcrLogActivity(log.msg);
         const dateYmd = normalizeDateYmd(log.date, log.timestamp);
         const studioKey = normalizeStudioKey(log.studio || parsed.studioToken);
-        const reg = studioKey ? regByKey.get(studioKey) : null;
-        const ctxKey = `${dateYmd}|${studioKey}`;
+        const logLocKey = normalizeLocationKey(log.location || log.branch);
+        const reg = studioKey
+            ? ((logLocKey && regByLocStudio.get(`${logLocKey}|${studioKey}`)) || regByStudioFallback.get(studioKey) || null)
+            : null;
+        const effectiveLocKey = logLocKey || normalizeLocationKey(reg?.location || reg?.branch) || 'jakarta';
+        const ctxKey = `${effectiveLocKey}|${dateYmd}|${studioKey}`;
         const prevCtx = studioKey ? lastContextByStudioDate.get(ctxKey) : null;
 
         let brand = String(log.brand ?? '').trim();
@@ -302,12 +320,13 @@ export function enrichMcrLogs(rawLogs = [], fidsSchedules = [], studioRegistry =
         const fidsMatch = findMatchingFidsSchedule(fidsSchedules, {
             dateYmd,
             studioKey,
+            locationKey: logLocKey || '',
             brand,
             logMinutes,
         });
 
-        const location = formatLocationLabel(fidsMatch?.location || log.location || 'Jakarta');
-        const organization = fidsMatch?.group || reg?.group || 'ORBIZ';
+        const location = formatLocationLabel(log.location || log.branch || fidsMatch?.location || 'Jakarta');
+        const organization = fidsMatch?.group || reg?.group || (effectiveLocKey === 'bandung' ? 'ORCA' : 'ORBIZ');
 
         let scheduleTime = '';
         if (fidsMatch?.time) {
@@ -365,14 +384,21 @@ export function enrichMcrLogs(rawLogs = [], fidsSchedules = [], studioRegistry =
     return enriched;
 }
 
-function findMatchingFidsSchedule(schedules, { dateYmd, studioKey, brand, logMinutes }) {
+function findMatchingFidsSchedule(schedules, { dateYmd, studioKey, locationKey, brand, logMinutes }) {
     if (!Array.isArray(schedules) || schedules.length === 0 || !dateYmd || !studioKey) {
         return null;
     }
 
     const candidates = schedules.filter((s) => {
         if (!s || typeof s !== 'object') return false;
-        return normalizeDateYmd(s.date) === dateYmd && normalizeStudioKey(s.studio) === studioKey;
+        if (normalizeDateYmd(s.date) !== dateYmd || normalizeStudioKey(s.studio) !== studioKey) {
+            return false;
+        }
+        if (locationKey) {
+            const sLoc = normalizeLocationKey(s.location || s.branch);
+            if (sLoc && sLoc !== locationKey) return false;
+        }
+        return true;
     });
 
     if (candidates.length === 0) return null;

@@ -24,32 +24,50 @@ let currentHelpCount = 0;
 let fidsSchedules = [];
 let studioRegistry = []; // MENYIMPAN DAFTAR STUDIO DARI FIREBASE
 
-// MENGAMBIL DAFTAR STUDIO DINAMIS
-db.ref('orbiz_help_system/studio_registry').on('value', snap => {
-    const data = snap.val() || {};
-    studioRegistry = Object.values(data).sort((a, b) => a.id.localeCompare(b.id, undefined, {numeric: true}));
-    
-    // Update Dropdown UI (Hanya jika belum CONNECT agar tidak mengganggu operasional)
-    if (!isMicMonitoringActive) {
-        const currentVal = studioID.value || localStorage.getItem('orbiz_registered_studio');
-        studioID.innerHTML = '';
-        
-        if(studioRegistry.length === 0) {
-            studioID.innerHTML = '<option value="">Registry Studio Kosong</option>';
+const _hostBranch = window.MCR_BRANCH || 'Jakarta';
+const _hostBranchSel = document.getElementById('mcrBranchSelect');
+if (_hostBranchSel) _hostBranchSel.value = _hostBranch;
+const _regStudioStorageKey = `orbiz_registered_studio_${_hostBranch}`;
+
+function getSavedRegisteredStudio() {
+    return localStorage.getItem(_regStudioStorageKey) || (_hostBranch === 'Jakarta' ? localStorage.getItem('orbiz_registered_studio') : null);
+}
+
+function populateStudioDropdown() {
+    if (isMicMonitoringActive) return;
+    const currentVal = studioID.value || getSavedRegisteredStudio();
+    studioID.innerHTML = '';
+
+    if (studioRegistry.length === 0) {
+        studioID.innerHTML = '<option value="">Registry Studio Kosong</option>';
+    } else {
+        studioRegistry.forEach(std => {
+            const opt = document.createElement('option');
+            opt.value = std.id;        // e.g "Studio 7" (BDG) / "STUDIO 1" (JKT)
+            opt.text = `${std.id} (${_hostBranch === 'Bandung' ? 'BDG' : 'JKT'})`;
+            studioID.appendChild(opt);
+        });
+        if (currentVal && studioRegistry.some(s => s.id === currentVal)) {
+            studioID.value = currentVal;
         } else {
-            studioRegistry.forEach(std => {
-                const opt = document.createElement('option');
-                opt.value = std.id;        // e.g "Studio 12"
-                opt.text = std.name;       // e.g "Studio VIP" / "12"
-                studioID.appendChild(opt);
-            });
-            // Kembalikan ke pilihan sebelumnya jika ada
-            if (currentVal && studioRegistry.some(s => s.id === currentVal)) {
-                studioID.value = currentVal;
-            } else {
-                loadRegisteredStudio();
-            }
+            loadRegisteredStudio();
         }
+    }
+}
+
+// MENGAMBIL DAFTAR STUDIO DINAMIS (dengan fallback read-only untuk Bandung)
+db.ref('orbiz_help_system/studio_registry').on('value', snap => {
+    const data = snap.val();
+    if (data && Object.keys(data).length > 0) {
+        studioRegistry = Object.values(data).sort((a, b) => a.id.localeCompare(b.id, undefined, {numeric: true}));
+        populateStudioDropdown();
+    } else {
+        db.ref('orbiz_help_system').once('value', sysSnap => {
+            studioRegistry = typeof window.deriveStudioRegistryFromHelpSystem === 'function'
+                ? window.deriveStudioRegistryFromHelpSystem(sysSnap.val() || {}, _hostBranch)
+                : [];
+            populateStudioDropdown();
+        });
     }
 });
 
@@ -71,7 +89,7 @@ db.ref('orbiz_help_system/global_config').on('value', snap => {
 canvas.width = 400; canvas.height = 100;
 
 function loadRegisteredStudio() {
-    const val = localStorage.getItem('orbiz_registered_studio');
+    const val = getSavedRegisteredStudio();
     if (val && studioID.querySelector(`option[value="${val}"]`)) {
         studioID.value = val;
         studioID.style.pointerEvents = 'none';
@@ -79,10 +97,14 @@ function loadRegisteredStudio() {
     }
 }
 
-function saveRegisteredStudio() { localStorage.setItem('orbiz_registered_studio', studioID.value); }
+function saveRegisteredStudio() {
+    localStorage.setItem(_regStudioStorageKey, studioID.value);
+    if (_hostBranch === 'Jakarta') localStorage.setItem('orbiz_registered_studio', studioID.value);
+}
 
 function resetRegisteredStudio() {
-    localStorage.removeItem('orbiz_registered_studio');
+    localStorage.removeItem(_regStudioStorageKey);
+    if (_hostBranch === 'Jakarta') localStorage.removeItem('orbiz_registered_studio');
     studioID.style.pointerEvents = 'auto'; studioID.style.opacity = '1';
     toggleSettings(); alert("Studio Lock dilepas! Silakan pilih studio baru.");
 }

@@ -30,6 +30,10 @@
     <div id="boot-text" class="boot-text"></div>
     <div id="auth-panel" class="auth-panel">
         <h2>SECURITY CHECK</h2>
+        <select id="overlayBranchSelect" onchange="switchMcrBranch(this.value)" title="Pilih cabang MCR" style="width:100%;margin-bottom:10px;padding:8px;background:#0f172a;color:#22d3ee;border:1px solid #22d3ee;border-radius:4px;font-family:'VT323',monospace;font-size:18px;text-align:center;">
+            <option value="Jakarta">CABANG: JAKARTA (JKT)</option>
+            <option value="Bandung">CABANG: BANDUNG (BDG)</option>
+        </select>
         <input type="password" id="pinInput" maxlength="6" placeholder="ENTER PIN" autocomplete="off" onkeydown="if(event.key==='Enter') loginFull()">
         <div class="auth-btn-group">
             <button class="auth-btn" onclick="loginFull()">UNLOCK SYS</button>
@@ -41,12 +45,16 @@
 </div>
 
 <header>
-    <h1>ORBIZ_COMMAND_CENTER <span id="modeIndicator" class="mode-indicator">READ-ONLY MODE</span></h1>
+    <h1>ORBIZ_COMMAND_CENTER <span id="branchBadge" style="font-size:0.65em;padding:2px 8px;border:1px solid var(--theme-accent,#22d3ee);border-radius:4px;color:var(--theme-accent,#22d3ee);margin-left:6px;">JKT</span> <span id="modeIndicator" class="mode-indicator">READ-ONLY MODE</span></h1>
     <div class="header-right">
         <div>
             <div class="clock" id="clock">00:00:00</div>
             <div class="date-display" id="dateDisplay">WAITING SYNC...</div>
         </div>
+        <select id="mcrBranchSelect" onchange="switchMcrBranch(this.value)" title="Pindah Cabang MCR (Jakarta / Bandung)" class="btn-settings" style="width:auto;padding:0 10px;font-size:12px;color:#22d3ee;background:#0f172a;cursor:pointer;">
+            <option value="Jakarta">Jakarta (JKT)</option>
+            <option value="Bandung">Bandung (BDG)</option>
+        </select>
         <button type="button" class="btn-settings" onclick="orbizGoBack('../index.html')" title="Kembali ke halaman sebelumnya" style="display:inline-flex;align-items:center;justify-content:center;font-size:12px;padding:0 10px;width:auto;">← Back</button>
         <a href="../index.html" class="btn-settings" title="Portal Utama ORBIZ" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;font-size:12px;padding:0 10px;width:auto;">Portal</a>
         <a href="index.html" class="btn-settings" title="Live Departure Schedule (MCR)" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;font-size:12px;padding:0 10px;width:auto;">FIDS</a>

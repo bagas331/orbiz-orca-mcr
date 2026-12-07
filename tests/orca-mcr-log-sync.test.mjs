@@ -383,3 +383,42 @@ test('Code.gs (orca-mcr-v2) writes 1 sheet LIVE_STREAMING_SYNC with zero duplica
     assert.equal(lastRow[7], "'+1+1");
     assert.equal(lastRow[31], "'@SUM(A1)");
 });
+
+test('Bandung log formats parse accurately and isolate context from Jakarta Studio N', () => {
+    const dualRegistry = [
+        { id: 'STUDIO 7', fidsId: 'STD-7', group: 'ORCA', name: '7', branch: 'Jakarta', location: 'Jakarta' },
+        { id: 'Studio 7', fidsId: 'STD-7', group: 'ORCA', name: '7', branch: 'Bandung', location: 'Bandung' },
+    ];
+    const dualFids = [
+        { date: '2026-12-07', group: 'ORBIZ', brand: 'BRAND JKT', platform: 'Shopee', host: 'HOST_JKT', time: '15:00', duration: 120, studio: 'STD-7', location: 'Jakarta' },
+        { date: '2026-12-07', group: 'ORCA', brand: 'UFS', platform: 'TIKTOK', host: 'MAURA', time: '15:00', duration: 120, studio: 'STD-7', location: 'Bandung' },
+    ];
+    const dualLogs = [
+        { id: '-J1', branch: 'Jakarta', location: 'Jakarta', brand: 'BRAND JKT', date: '07/12/26', host: 'HOST_JKT', liveId: '71226_1517_SPJKT', msg: '[71226_1517_SPJKT] BRAND JKT STUDIO 7 [MANUAL HELP] Triggered.', time: '15:01:00', timestamp: 1796630460000 },
+        { id: '-B1', branch: 'Bandung', location: 'Bandung', date: '07/12/26', host: 'MAURA', msg: 'Studio 7 - Acknowledged', time: '15:01:13', timestamp: 1796630473000 },
+        { id: '-B2', branch: 'Bandung', location: 'Bandung', brand: 'UFS', date: '07/12/26', host: 'MAURA', liveId: '71226_1517_TTUFS', msg: '[71226_1517_TTUFS] UFS Studio 7 [MIC SILENCE] Restored. Total Silence: 19 Secs.', time: '15:01:14', timestamp: 1796630474000 },
+        { id: '-B3', branch: 'Bandung', location: 'Bandung', date: '07/12/26', host: 'MAURA', msg: 'Studio 7 - Fixed (Dur: 01:25)', time: '15:02:38', timestamp: 1796630558000 },
+    ];
+    const dualOrca = [
+        { id: 'orca_bdg_7', branch: 'Bandung', organization: 'ORCA', dateDay: '2026-12-07', lsTime: '15:00 - 17:00', studio_id: 'Studio 7 BDG', brand: 'UFS', platform: 'Tiktok', host_name: 'MAURA', total_duration_seconds: 7200, facing_camera_seconds: 6000, speaking_seconds: 5000 },
+        { id: 'orca_jkt_7', branch: 'Jakarta', organization: 'ORCA', dateDay: '2026-12-07', lsTime: '15:00 - 17:00', studio_id: 'Studio 7 JKT', brand: 'BRAND JKT', platform: 'Shopee', host_name: 'HOST_JKT', total_duration_seconds: 7200, facing_camera_seconds: 6100, speaking_seconds: 5100 },
+    ];
+
+    const res = syncOrcaAndMcrData(dualOrca, dualLogs, dualFids, dualRegistry, { allowFlexibleTime: true });
+    assert.equal(res.unifiedLiveSessions.length, 2);
+
+    const bdg = res.unifiedLiveSessions.find(s => s.location === 'Bandung');
+    assert.equal(bdg.syncMatchType, 'exact_7key');
+    assert.equal(bdg.brand, 'UFS');
+    assert.equal(bdg.mcrLogCount, 3);
+    assert.equal(bdg.mcrAcknowledgeCount, 1);
+    assert.equal(bdg.mcrMicSilenceCount, 1);
+    assert.equal(bdg.mcrMicSilenceSeconds, 19);
+    assert.equal(bdg.mcrManualHelpCount, 1);
+    assert.equal(bdg.mcrManualHelpSeconds, 85);
+
+    const jkt = res.unifiedLiveSessions.find(s => s.location === 'Jakarta');
+    assert.equal(jkt.syncMatchType, 'exact_7key');
+    assert.equal(jkt.brand, 'BRAND JKT');
+    assert.equal(jkt.mcrLogCount, 1);
+});

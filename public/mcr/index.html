@@ -11,6 +11,7 @@
     <!-- External Libraries -->
     <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-database-compat.js"></script>
+    <script src="assets/js/firebase-auth.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <!-- Tesseract OCR Library -->
     <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
@@ -113,6 +114,10 @@
                 <div class="flex gap-2 flex-none z-20 overflow-x-auto pb-1 md:pb-0">
                     <button type="button" onclick="orbizGoBack('../index.html')" class="ds-tab-btn px-3 md:px-4 py-1 md:py-2 rounded text-base md:text-2xl tracking-widest whitespace-nowrap" title="Kembali ke halaman sebelumnya">← BACK</button>
                     <a href="../index.html" class="ds-tab-btn px-3 md:px-4 py-1 md:py-2 rounded text-base md:text-2xl tracking-widest whitespace-nowrap" style="text-decoration:none;" title="Kembali ke Portal Utama">PORTAL</a>
+                    <select id="fids-branch-select" onchange="switchMcrBranch(this.value)" title="Pilih Cabang MCR" class="ds-tab-btn px-2 md:px-3 py-1 md:py-2 rounded text-base md:text-2xl tracking-widest whitespace-nowrap bg-slate-900 text-cyan-300 border-cyan-500 cursor-pointer">
+                        <option value="Jakarta">JKT</option>
+                        <option value="Bandung">BDG</option>
+                    </select>
                     <button onclick="setDashboardGroup('ORBIZ', true)" id="tab-orbiz" class="ds-tab-btn active px-3 md:px-4 py-1 md:py-2 rounded text-base md:text-2xl tracking-widest whitespace-nowrap">ORBIZ STUDIO</button>
                     <button onclick="setDashboardGroup('RECKITT', true)" id="tab-reckitt" class="ds-tab-btn px-3 md:px-4 py-1 md:py-2 rounded text-base md:text-2xl tracking-widest whitespace-nowrap">RECKITT GROUP</button>
                 </div>
@@ -144,8 +149,12 @@
     <div id="admin-overlay">
         <div class="max-w-7xl mx-auto p-4 md:p-6">
             <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
-                <h1 class="text-2xl md:text-3xl font-bold text-white"><i class="fa-solid fa-lock-open text-green-400 mr-2"></i> LIDS EDITOR PANEL</h1>
+                <h1 class="text-2xl md:text-3xl font-bold text-white"><i class="fa-solid fa-lock-open text-green-400 mr-2"></i> LIDS EDITOR PANEL <span id="admin-branch-pill" class="text-sm font-mono text-cyan-300 border border-cyan-500 px-2 py-0.5 rounded ml-2">JAKARTA</span></h1>
                 <div class="flex flex-wrap items-center gap-2">
+                    <select id="admin-fids-branch-select" onchange="switchMcrBranch(this.value)" class="bg-slate-900 border border-cyan-500 text-cyan-300 px-2.5 py-1.5 rounded text-xs font-bold cursor-pointer" title="Pindah Database Cabang MCR">
+                        <option value="Jakarta">Cabang: Jakarta (JKT)</option>
+                        <option value="Bandung">Cabang: Bandung (BDG)</option>
+                    </select>
                     <button type="button" onclick="orbizGoBack('../index.html')" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 px-3 py-2 rounded text-xs font-semibold transition-colors"><i class="fa-solid fa-arrow-left mr-1"></i> Back</button>
                     <a href="../index.html" class="bg-slate-700 hover:bg-slate-600 text-slate-100 px-3 py-2 rounded text-xs font-semibold transition-colors"><i class="fa-solid fa-table-cells-large mr-1"></i> Portal</a>
                     <a href="operator.html" class="bg-slate-700 hover:bg-slate-600 text-slate-100 px-3 py-2 rounded text-xs font-semibold transition-colors"><i class="fa-solid fa-headset mr-1"></i> MCR Operator</a>
@@ -346,9 +355,21 @@
     </div>
 
     <script>
-        const firebaseConfig = { apiKey: "AIzaSyCcRkeK6_0aOM052_X1qtxJJQ5Hc3m4dq4", authDomain: "orbiz-ls-dash.firebaseapp.com", databaseURL: "https://orbiz-ls-dash-default-rtdb.firebaseio.com", projectId: "orbiz-ls-dash", storageBucket: "orbiz-ls-dash.firebasestorage.app" };
-        if (!firebase.apps.length) { firebase.initializeApp(firebaseConfig); }
-        const db = firebase.database();
+        // `db` & `window.MCR_BRANCH` initialized by assets/js/firebase-auth.js (Jakarta or Bandung)
+        const ACTIVE_MCR_BRANCH = window.MCR_BRANCH || 'Jakarta';
+        const _fidsBranchSel = document.getElementById('fids-branch-select');
+        const _adminBranchSel = document.getElementById('admin-fids-branch-select');
+        const _adminBranchPill = document.getElementById('admin-branch-pill');
+        if (_fidsBranchSel) _fidsBranchSel.value = ACTIVE_MCR_BRANCH;
+        if (_adminBranchSel) _adminBranchSel.value = ACTIVE_MCR_BRANCH;
+        if (_adminBranchPill) _adminBranchPill.innerText = ACTIVE_MCR_BRANCH.toUpperCase();
+
+        function isReckittGroup(group) {
+            return String(group || '').trim().toUpperCase() === 'RECKITT';
+        }
+        function matchesDashboardTab(itemGroup, tabGroup) {
+            return tabGroup === 'RECKITT' ? isReckittGroup(itemGroup) : !isReckittGroup(itemGroup);
+        }
 
         let schedules = []; 
         let config = { mainTitle: "", marqueeText: "Loading...", marqueeSpeed: 25, timeFormat: "24h", language: "en", theme: { bg: "#111111", text: "#fca5a5", accent: "#fbbf24" }, logos: { "ORBIZ": "", "RECKITT": "" }, customPlatforms: [], tabNames: { ORBIZ: "ORBIZ STUDIO", RECKITT: "RECKITT GROUP" }, autoRotate: true, rotateInterval: 15, endingSoonThreshold: 10 };
@@ -395,15 +416,20 @@
             const root = document.documentElement; root.style.setProperty('--marquee-speed', (config.marqueeSpeed || 25) + 's'); 
             document.getElementById('lbl-main-title').innerText = config.mainTitle || "LIVE DEPARTURE SCHEDULE"; 
             document.getElementById('marquee-text').innerText = config.marqueeText; 
-            document.getElementById('tab-orbiz').innerText = config.tabNames.ORBIZ; document.getElementById('tab-reckitt').innerText = config.tabNames.RECKITT; 
-            if (autoRotateTimer) clearInterval(autoRotateTimer); if (config.autoRotate && config.rotateInterval > 0) { autoRotateTimer = setInterval(() => { const nextGroup = activeTabGroup === 'ORBIZ' ? 'RECKITT' : 'ORBIZ'; setDashboardGroup(nextGroup, false); }, config.rotateInterval * 1000); }
+            const tabNames = config.tabNames || {};
+            document.getElementById('tab-orbiz').innerText = tabNames.ORBIZ || (ACTIVE_MCR_BRANCH === 'Bandung' ? 'ORCA BDG' : 'ORBIZ STUDIO');
+            document.getElementById('tab-reckitt').innerText = tabNames.RECKITT || 'RECKITT GROUP';
+            const reckittBtn = document.getElementById('tab-reckitt');
+            const hasReckittRows = schedules.some(s => isReckittGroup(s.group));
+            if (reckittBtn) reckittBtn.style.display = (ACTIVE_MCR_BRANCH === 'Bandung' && !hasReckittRows) ? 'none' : '';
+            if (autoRotateTimer) clearInterval(autoRotateTimer); if (config.autoRotate && config.rotateInterval > 0 && (ACTIVE_MCR_BRANCH !== 'Bandung' || hasReckittRows)) { autoRotateTimer = setInterval(() => { const nextGroup = activeTabGroup === 'ORBIZ' ? 'RECKITT' : 'ORBIZ'; setDashboardGroup(nextGroup, false); }, config.rotateInterval * 1000); }
         }
 
         function setDashboardGroup(group, manualClick = false) { activeTabGroup = group; document.getElementById('tab-orbiz').classList.remove('active'); document.getElementById('tab-reckitt').classList.remove('active'); if(group === 'ORBIZ') document.getElementById('tab-orbiz').classList.add('active'); if(group === 'RECKITT') document.getElementById('tab-reckitt').classList.add('active'); renderDashboard(); if (manualClick && config.autoRotate) { clearInterval(autoRotateTimer); autoRotateTimer = setInterval(() => { const nextGroup = activeTabGroup === 'ORBIZ' ? 'RECKITT' : 'ORBIZ'; setDashboardGroup(nextGroup, false); }, config.rotateInterval * 1000); } }
 
         function renderDashboard() {
             const tbody = document.getElementById('schedule-body'); tbody.innerHTML = ''; const viewStr = getViewDateStr(); const enrichedSchedules = getEnrichedSchedules();
-            let filteredSchedules = enrichedSchedules.filter(s => s.date === viewStr && s.group === activeTabGroup); const sorted = filteredSchedules.sort((a, b) => a.actualStartMinutes - b.actualStartMinutes);
+            let filteredSchedules = enrichedSchedules.filter(s => s.date === viewStr && matchesDashboardTab(s.group, activeTabGroup)); const sorted = filteredSchedules.sort((a, b) => a.actualStartMinutes - b.actualStartMinutes);
             if(sorted.length === 0) { tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-slate-500 font-sans">NO SCHEDULES FOUND FOR THIS DATE</td></tr>`; return; }
             sorted.forEach(item => {
                 const status = getStatus(item); const tr = document.createElement('tr'); tr.className = "hover:bg-slate-800 border-b border-slate-800";
@@ -535,7 +561,7 @@
             enriched.sort((a,b)=> { if(a.date !== b.date) return a.date.localeCompare(b.date); return a.actualStartMinutes - b.actualStartMinutes; }).forEach(item => {
                 const tr = document.createElement('tr'); tr.className = "hover:bg-slate-800 border-b border-slate-700";
                 tr.innerHTML = `<td class="p-2 text-slate-400">${item.date}</td><td class="p-2 font-mono text-blue-400">${item.time}</td><td class="p-2 font-bold">${item.brand}<br><span class="font-normal text-[10px] text-slate-500">${item.host}</span></td><td class="p-2 text-slate-300">${item.studio}</td><td class="p-2 text-right whitespace-nowrap"><button onclick="editSchedule(${item.id})" class="text-[10px] bg-blue-900 text-white px-2 py-1 rounded">Edit</button> <button onclick="deleteSchedule(${item.id})" class="text-[10px] bg-red-900 text-white px-2 py-1 rounded">Del</button></td>`; 
-                if (item.group === "ORBIZ") { tbodyOrbiz.appendChild(tr); countOrbiz++; } else { tbodyReckitt.appendChild(tr); countReckitt++; }
+                if (!isReckittGroup(item.group)) { tbodyOrbiz.appendChild(tr); countOrbiz++; } else { tbodyReckitt.appendChild(tr); countReckitt++; }
             });
 
             document.getElementById('tab-count-orbiz').innerText = countOrbiz; document.getElementById('tab-count-reckitt').innerText = countReckitt;
@@ -800,13 +826,13 @@
             if (!bridge) return;
             const branchSel = document.getElementById('orca-target-branch');
             const autoChk = document.getElementById('orca-auto-sync-toggle');
-            const settings = bridge.getSettings();
+            const settings = bridge.saveSettings({ branch: ACTIVE_MCR_BRANCH });
             if (branchSel) {
                 const branches = bridge.getBranches();
                 branchSel.innerHTML = branches
                     .map(b => `<option value="${b.name}">${b.name} (${b.suffix})</option>`)
                     .join('');
-                branchSel.value = settings.branch;
+                branchSel.value = ACTIVE_MCR_BRANCH;
             }
             if (autoChk) autoChk.checked = settings.autoSync;
         }

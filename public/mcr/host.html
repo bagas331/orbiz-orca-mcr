@@ -60,6 +60,10 @@
 
     <div id="setup-header" style="display: flex; flex-direction: column; align-items: center; position: absolute; top: 60px; z-index: 50; width: 100%; padding: 0 20px; box-sizing: border-box;">
         <div class="instruction-text" id="topText">SYSTEM INITIALIZATION</div>
+        <select id="mcrBranchSelect" onchange="switchMcrBranch(this.value)" title="Pilih Cabang MCR" style="margin-bottom:8px;padding:4px 12px;background:#0f172a;color:#22d3ee;border:1px solid #22d3ee;border-radius:4px;font-family:'VT323',monospace;font-size:18px;cursor:pointer;">
+            <option value="Jakarta">CABANG: JAKARTA (JKT)</option>
+            <option value="Bandung">CABANG: BANDUNG (BDG)</option>
+        </select>
         <!-- Dropdown akan diisi otomatis oleh JavaScript dari Database -->
         <select id="studioID"><option value="">Menyambungkan ke Registry...</option></select>
     </div>

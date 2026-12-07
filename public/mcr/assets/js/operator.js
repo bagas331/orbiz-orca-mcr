@@ -25,9 +25,16 @@ const audioElMic = document.getElementById('alertSoundMic'); const audioSrcMic =
 const audioElManual = document.getElementById('alertSoundManual'); const audioSrcManual = document.getElementById('audioSourceManual');
 
 async function preBoot() {
-    loadSettings(); 
+    loadSettings();
+    const curBranch = window.MCR_BRANCH || 'Jakarta';
+    const bSel = document.getElementById('mcrBranchSelect');
+    const oSel = document.getElementById('overlayBranchSelect');
+    const bBadge = document.getElementById('branchBadge');
+    if (bSel) bSel.value = curBranch;
+    if (oSel) oSel.value = curBranch;
+    if (bBadge) bBadge.innerText = curBranch.toUpperCase();
     const bootText = document.getElementById('boot-text');
-    const lines = ["> INITIALIZING SECURE CONNECTION...", "> LOADING DYNAMIC REGISTRY MODULES...", "> AWAITING AUTHORIZATION..."];
+    const lines = [`> INITIALIZING SECURE CONNECTION [${curBranch.toUpperCase()}]...`, "> LOADING DYNAMIC REGISTRY MODULES...", "> AWAITING AUTHORIZATION..."];
     for (const line of lines) { 
         const d = document.createElement('div'); d.innerHTML = line; bootText.appendChild(d); 
         await new Promise(r => setTimeout(r, 150)); 
@@ -58,9 +65,20 @@ function initSystem() {
     }
 
     db.ref('orbiz_help_system/studio_registry').on('value', snap => {
-        const data = snap.val() || {};
-        studioRegistry = Object.values(data).sort((a, b) => a.id.localeCompare(b.id, undefined, {numeric: true}));
-        updateFilterGroups(); renderCards(); syncScheduleWithUI();
+        const data = snap.val();
+        if (data && Object.keys(data).length > 0) {
+            studioRegistry = Object.values(data).sort((a, b) => a.id.localeCompare(b.id, undefined, {numeric: true}));
+            updateFilterGroups(); renderCards(); syncScheduleWithUI();
+        } else {
+            // Read-only fallback for branches without studio_registry (e.g. Bandung: Studio 1..Studio 30)
+            db.ref('orbiz_help_system').once('value', sysSnap => {
+                const derived = typeof window.deriveStudioRegistryFromHelpSystem === 'function'
+                    ? window.deriveStudioRegistryFromHelpSystem(sysSnap.val() || {}, window.MCR_BRANCH)
+                    : [];
+                studioRegistry = derived;
+                updateFilterGroups(); renderCards(); syncScheduleWithUI();
+            });
+        }
     });
 
     listenToFIDS(); listenToStudios(); listenToLogs();
@@ -294,7 +312,7 @@ function pushLog(msg, host) {
 }
 
 function listenToLogs() {
-    db.ref('orbiz_help_logs').on('value', snap => {
+    db.ref('orbiz_help_logs').limitToLast(500).on('value', snap => {
         allLogs = []; const logContainer = document.getElementById('logContent');
         if(!snap.exists()) { logContainer.innerHTML = '<div style="color:#555; padding-top:10px;">> LOG_DATABASE_CLEARED...</div>'; return; }
         const hosts = new Set(); snap.forEach(child => { const val = child.val(); allLogs.push(val); if(val.host && val.host !== "-") hosts.add(val.host); });
@@ -328,15 +346,17 @@ function exportToExcel() {
         const msgUp = log.msg.toUpperCase(); let activityType = ''; let durationSec = 0;
         if (msgUp.includes('[MIC SILENCE]')) { activityType = 'MIC SILENCE'; const match = msgUp.match(/SILENCE:\s*(\d+)/); if(match) durationSec = parseInt(match[1]); } 
         else if (msgUp.includes('[MANUAL HELP]') && msgUp.includes('DURATION')) { activityType = 'MANUAL HELP'; const match = msgUp.match(/DURATION\s*:\s*(\d+)/); if(match) durationSec = parseInt(match[1]); }
-        else if (msgUp.includes('[ACKNOWLEDGED]')) { activityType = 'ACKNOWLEDGE RUNNING'; durationSec = 0; }
+        else if (/\-\s*FIXED\b/.test(msgUp)) { activityType = 'MANUAL HELP'; const match = msgUp.match(/DUR:\s*(\d{1,2}):(\d{2})/); if(match) durationSec = parseInt(match[1])*60 + parseInt(match[2]); }
+        else if (msgUp.includes('[ACKNOWLEDGED]') || /\-\s*ACKNOWLEDGED\b/.test(msgUp)) { activityType = 'ACKNOWLEDGE RUNNING'; durationSec = 0; }
         else if (msgUp.includes('[BACKUP]') && msgUp.includes('FINISHED')) { activityType = 'IZIN BACKUP'; const match = msgUp.match(/DUR:\s*(\d{2}):(\d{2})/); if(match) durationSec = parseInt(match[1])*60 + parseInt(match[2]); }
         else if (msgUp.includes('[DIRECT MESSAGE]')) { activityType = 'PESAN OPERATOR'; durationSec = 0; }
         else { return; } 
 
         let logGroup = 'SYSTEM'; let studioNum = '-'; let brandName = log.brand || '-'; let hostName = log.host || '-'; let liveId = log.liveId || '-';
         
-        // Cari ID dari String Pesan dan cocokkan dengan Studio Registry
-        let targetStd = studioRegistry.find(s => log.msg.includes(s.id));
+        // Match exact studio token (longest first so "STUDIO 16" never matches "STUDIO 1")
+        const sortedReg = [...studioRegistry].sort((a, b) => b.id.length - a.id.length);
+        let targetStd = sortedReg.find(s => new RegExp(`\\b${s.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(log.msg));
         if(targetStd) { studioNum = targetStd.id; logGroup = targetStd.group; }
 
         let finalPlatform = "-";

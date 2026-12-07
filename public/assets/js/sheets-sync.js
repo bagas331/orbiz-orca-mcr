@@ -632,7 +632,7 @@ async function fetchAllDatasets(start = null, end = null) {
     const queryStart = start ? shiftYmdDays(start, -1) : null;
     const [orcaLogs, mcrData] = await Promise.all([
         getAllSessionLogs(queryStart, end, 5000),
-        fetchMcrLogsDataset(),
+        fetchMcrLogsDataset({ maxLogsPerBranch: 5000 }),
     ]);
     rawOrcaLogs = orcaLogs;
     mcrDataset = mcrData;
@@ -640,6 +640,10 @@ async function fetchAllDatasets(start = null, end = null) {
     selectedKeys.clear();
     currentPage = 1;
     applyFilters();
+    if (Array.isArray(mcrData.branchErrors) && mcrData.branchErrors.length > 0) {
+        const msg = mcrData.branchErrors.map((e) => `${e.branch}: ${e.message}`).join(' | ');
+        showSyncBanner('warning', `Sebagian cabang MCR gagal dimuat (${msg}). Data cabang lain tetap ditampilkan.`);
+    }
 }
 
 btnFetchData?.addEventListener('click', async () => {
