@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-bs-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -15,17 +15,21 @@
 
     <style>
         :root {
-            --plum: #531165;
-            --plum-dark: #3B0B49;
-            --plum-tint: #F7F1F9;
-            --plum-border: #DFCCE6;
-            --canvas: #F5F4F7;
-            --surface: #FFFFFF;
-            --ink: #17131C;
-            --ink-2: #4B4354;
-            --muted: #766D80;
-            --line: #E4DFEA;
-            --line-strong: #CEC6D8;
+            color-scheme: dark;
+            --plum: #6D2284;
+            --plum-dark: #802A9A;
+            --plum-accent: #C995E2;
+            --plum-tint: rgba(125, 45, 152, 0.13);
+            --canvas: #0B0E14;
+            --rail: #0F131B;
+            --surface: #141923;
+            --surface-sub: #10151F;
+            --surface-elevated: #1B2230;
+            --ink: #F3F4F6;
+            --ink-2: #C2CAD8;
+            --muted: #8892A4;
+            --line: #222A38;
+            --line-strong: #313D52;
         }
 
         *, *::before, *::after {
@@ -42,6 +46,11 @@
             -webkit-font-smoothing: antialiased;
         }
 
+        a:focus-visible, button:focus-visible {
+            outline: 2px solid var(--plum-accent);
+            outline-offset: 2px;
+        }
+
         /* Full-viewport asymmetric split layout */
         .app-layout {
             display: grid;
@@ -49,9 +58,9 @@
             min-height: 100dvh;
         }
 
-        /* Left Brand & Control Rail (pure white so orbizlogo.png sits seamlessly) */
+        /* Left Brand & Control Rail */
         .brand-rail {
-            background-color: var(--surface);
+            background-color: var(--rail);
             border-right: 1px solid var(--line);
             display: flex;
             flex-direction: column;
@@ -83,12 +92,13 @@
             align-items: center;
             gap: 5px;
             cursor: pointer;
-            transition: border-color 0.14s ease, color 0.14s ease;
+            transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
         }
 
         .back-link:hover:not(:disabled) {
-            border-color: var(--plum);
-            color: var(--plum);
+            border-color: var(--plum-accent);
+            color: var(--ink);
+            background-color: var(--surface-elevated);
         }
 
         .back-link:disabled {
@@ -107,22 +117,34 @@
             display: flex;
             flex-direction: column;
             align-items: flex-start;
-            padding: 12px 0 22px;
+            padding: 10px 0 22px;
             border-bottom: 1px solid var(--line);
         }
 
+        .brand-logo-tile {
+            width: 78px;
+            height: 78px;
+            background-color: #FFFFFF;
+            border: 1px solid var(--line-strong);
+            border-radius: 10px;
+            padding: 5px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
         .brand-logo-img {
-            width: 108px;
-            height: 108px;
+            width: 100%;
+            height: 100%;
             object-fit: contain;
             display: block;
-            margin-left: -6px;
         }
 
         .brand-sub {
-            margin: 8px 0 0;
+            margin: 12px 0 0;
             font-size: 13px;
-            line-height: 1.45;
+            line-height: 1.48;
             color: var(--muted);
         }
 
@@ -192,7 +214,7 @@
         }
 
         .branch-btn:hover:not(.active) {
-            background-color: #ECE8F1;
+            background-color: var(--surface-elevated);
             color: var(--ink);
         }
 
@@ -241,7 +263,7 @@
         .account-role {
             font-family: 'IBM Plex Mono', monospace;
             font-size: 11px;
-            color: var(--plum);
+            color: var(--plum-accent);
             text-transform: uppercase;
         }
 
@@ -269,7 +291,7 @@
 
         .btn-logout-inline {
             appearance: none;
-            background: var(--surface);
+            background: var(--surface-elevated);
             border: 1px solid var(--line-strong);
             color: var(--ink-2);
             border-radius: 5px;
@@ -278,6 +300,7 @@
             font-size: 12px;
             font-weight: 500;
             cursor: pointer;
+            transition: border-color 0.14s ease, color 0.14s ease;
         }
 
         .btn-logout-inline:hover {
@@ -364,12 +387,13 @@
             font-size: 13px;
             font-weight: 600;
             border: 1px solid var(--line-strong);
-            transition: border-color 0.14s ease, color 0.14s ease;
+            transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
         }
 
         .btn-ghost:hover {
-            border-color: var(--plum);
-            color: var(--plum);
+            border-color: var(--plum-accent);
+            background-color: var(--surface-elevated);
+            color: var(--ink);
         }
 
         /* Swiss-Grid Horizontal Directory Bands */
@@ -391,7 +415,7 @@
         .dir-band-info {
             padding: 22px 22px;
             border-right: 1px solid var(--line);
-            background-color: #FCFBFE;
+            background-color: var(--surface-sub);
             display: flex;
             flex-direction: column;
             justify-content: space-between;
@@ -419,7 +443,7 @@
             gap: 5px;
             font-size: 12.5px;
             font-weight: 600;
-            color: var(--plum);
+            color: var(--plum-accent);
             text-decoration: none;
         }
 
@@ -450,7 +474,7 @@
 
         .dir-row:hover {
             background-color: var(--plum-tint);
-            border-left-color: var(--plum);
+            border-left-color: var(--plum-accent);
         }
 
         .dir-row-icon {
@@ -462,7 +486,7 @@
         }
 
         .dir-row:hover .dir-row-icon {
-            color: var(--plum);
+            color: var(--plum-accent);
         }
 
         .dir-row-name {
@@ -483,9 +507,10 @@
             font-family: 'IBM Plex Mono', monospace;
             font-size: 11px;
             color: var(--ink-2);
-            background-color: var(--canvas);
-            padding: 1px 4px;
-            border-radius: 3px;
+            background-color: var(--surface-elevated);
+            border: 1px solid var(--line);
+            padding: 1px 5px;
+            border-radius: 4px;
         }
 
         .dir-row-right {
@@ -509,7 +534,7 @@
         }
 
         .dir-row:hover .dir-arrow {
-            color: var(--plum);
+            color: var(--plum-accent);
             transform: translateX(3px);
         }
 
@@ -538,10 +563,15 @@
                 padding: 6px 0 16px;
             }
 
-            .brand-logo-img {
-                width: 68px;
-                height: 68px;
-                margin-left: 0;
+            .brand-logo-tile {
+                width: 58px;
+                height: 58px;
+                padding: 4px;
+                border-radius: 8px;
+            }
+
+            .brand-sub {
+                margin-top: 0;
             }
 
             .clock-block {
@@ -600,7 +630,9 @@
             </div>
 
             <div class="brand-plate">
-                <img src="assets/images/orbizlogo.png" alt="Logo ORBIZ" class="brand-logo-img">
+                <div class="brand-logo-tile">
+                    <img src="assets/images/orbizlogo.png" alt="Logo ORBIZ" class="brand-logo-img">
+                </div>
                 <p class="brand-sub">Portal operasional live streaming untuk AI Monitoring ORCA, MCR, dan manajemen jadwal.</p>
             </div>
 
