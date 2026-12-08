@@ -1,283 +1,865 @@
 <!DOCTYPE html>
-<html lang="id" data-bs-theme="dark">
+<html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="ORBIZ Operational Hub — Akses terpadu AI Monitoring ORCA, MCR (Jakarta & Bandung), dan Management Data.">
-    <title>ORBIZ — Operational Hub</title>
+    <meta name="description" content="ORBIZ Operational Suite — AI Monitoring ORCA, Master Control Room (Jakarta & Bandung), dan Management Data.">
+    <title>ORBIZ — Studio Operations</title>
     <link rel="icon" type="image/png" href="assets/images/orbizlogo.png">
 
-    <!-- Bootstrap 5 CSS -->
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
-
-    <!-- Google Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet">
-
-    <!-- Lucide Icons -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
-
-    <!-- Shared ORCA Stylesheet -->
-    <link rel="stylesheet" href="assets/css/style.css?v=8">
     <script src="assets/js/nav-back.js"></script>
+
+    <style>
+        :root {
+            --plum: #531165;
+            --plum-dark: #3B0B49;
+            --plum-tint: #F7F1F9;
+            --plum-border: #DFCCE6;
+            --canvas: #F5F4F7;
+            --surface: #FFFFFF;
+            --ink: #17131C;
+            --ink-2: #4B4354;
+            --muted: #766D80;
+            --line: #E4DFEA;
+            --line-strong: #CEC6D8;
+        }
+
+        *, *::before, *::after {
+            box-sizing: border-box;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            min-height: 100dvh;
+            background-color: var(--canvas);
+            color: var(--ink);
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* Full-viewport asymmetric split layout */
+        .app-layout {
+            display: grid;
+            grid-template-columns: 296px minmax(0, 1fr);
+            min-height: 100dvh;
+        }
+
+        /* Left Brand & Control Rail (pure white so orbizlogo.png sits seamlessly) */
+        .brand-rail {
+            background-color: var(--surface);
+            border-right: 1px solid var(--line);
+            display: flex;
+            flex-direction: column;
+            padding: 28px 24px 22px;
+            position: sticky;
+            top: 0;
+            height: 100dvh;
+            overflow-y: auto;
+        }
+
+        .rail-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 18px;
+        }
+
+        .back-link {
+            appearance: none;
+            background: transparent;
+            border: 1px solid var(--line);
+            color: var(--ink-2);
+            border-radius: 6px;
+            padding: 5px 10px;
+            font: inherit;
+            font-size: 12px;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            cursor: pointer;
+            transition: border-color 0.14s ease, color 0.14s ease;
+        }
+
+        .back-link:hover:not(:disabled) {
+            border-color: var(--plum);
+            color: var(--plum);
+        }
+
+        .back-link:disabled {
+            opacity: 0.35;
+            cursor: default;
+        }
+
+        .env-label {
+            font-family: 'IBM Plex Mono', monospace;
+            font-size: 11px;
+            color: var(--muted);
+            letter-spacing: 0.04em;
+        }
+
+        .brand-plate {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            padding: 12px 0 22px;
+            border-bottom: 1px solid var(--line);
+        }
+
+        .brand-logo-img {
+            width: 108px;
+            height: 108px;
+            object-fit: contain;
+            display: block;
+            margin-left: -6px;
+        }
+
+        .brand-sub {
+            margin: 8px 0 0;
+            font-size: 13px;
+            line-height: 1.45;
+            color: var(--muted);
+        }
+
+        /* Clock block */
+        .clock-block {
+            padding: 20px 0;
+            border-bottom: 1px solid var(--line);
+        }
+
+        .field-label {
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: var(--muted);
+            margin-bottom: 8px;
+            display: block;
+        }
+
+        .clock-time {
+            font-family: 'IBM Plex Mono', monospace;
+            font-variant-numeric: tabular-nums;
+            font-size: 28px;
+            font-weight: 500;
+            letter-spacing: -0.02em;
+            color: var(--ink);
+            line-height: 1.1;
+        }
+
+        .clock-date {
+            margin-top: 6px;
+            font-size: 12.5px;
+            color: var(--ink-2);
+        }
+
+        /* Branch Switcher */
+        .branch-block {
+            padding: 20px 0;
+            border-bottom: 1px solid var(--line);
+        }
+
+        .branch-switch {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            border: 1px solid var(--line-strong);
+            border-radius: 6px;
+            overflow: hidden;
+            background: var(--canvas);
+        }
+
+        .branch-btn {
+            appearance: none;
+            border: 0;
+            background: transparent;
+            color: var(--ink-2);
+            padding: 9px 10px;
+            font: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            text-align: center;
+            transition: background-color 0.14s ease, color 0.14s ease;
+        }
+
+        .branch-btn + .branch-btn {
+            border-left: 1px solid var(--line-strong);
+        }
+
+        .branch-btn:hover:not(.active) {
+            background-color: #ECE8F1;
+            color: var(--ink);
+        }
+
+        .branch-btn.active {
+            background-color: var(--plum);
+            color: #FFFFFF;
+        }
+
+        .branch-meta {
+            margin-top: 10px;
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
+            color: var(--muted);
+        }
+
+        .branch-meta code {
+            font-family: 'IBM Plex Mono', monospace;
+            font-size: 11px;
+            color: var(--ink-2);
+        }
+
+        /* Account section pinned at bottom of left rail */
+        .rail-footer {
+            margin-top: auto;
+            padding-top: 18px;
+        }
+
+        .account-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 10px 12px;
+            border: 1px solid var(--line);
+            border-radius: 6px;
+            background-color: var(--canvas);
+        }
+
+        .account-name {
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--ink);
+        }
+
+        .account-role {
+            font-family: 'IBM Plex Mono', monospace;
+            font-size: 11px;
+            color: var(--plum);
+            text-transform: uppercase;
+        }
+
+        .btn-rail-primary {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            width: 100%;
+            padding: 10px 14px;
+            border-radius: 6px;
+            background-color: var(--plum);
+            color: #FFFFFF;
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 600;
+            border: 1px solid var(--plum);
+            transition: background-color 0.14s ease;
+        }
+
+        .btn-rail-primary:hover {
+            background-color: var(--plum-dark);
+            color: #FFFFFF;
+        }
+
+        .btn-logout-inline {
+            appearance: none;
+            background: var(--surface);
+            border: 1px solid var(--line-strong);
+            color: var(--ink-2);
+            border-radius: 5px;
+            padding: 5px 10px;
+            font: inherit;
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+        }
+
+        .btn-logout-inline:hover {
+            border-color: var(--ink);
+            color: var(--ink);
+        }
+
+        .copyright-note {
+            margin-top: 14px;
+            font-size: 11px;
+            color: var(--muted);
+        }
+
+        /* Right Main Workspace Canvas */
+        .workspace-main {
+            padding: 36px 44px 44px;
+            max-width: 1160px;
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            gap: 24px;
+        }
+
+        .main-head {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 16px;
+            padding-bottom: 18px;
+            border-bottom: 1px solid var(--line-strong);
+        }
+
+        .main-title {
+            margin: 0;
+            font-size: 24px;
+            font-weight: 700;
+            letter-spacing: -0.025em;
+            color: var(--ink);
+            line-height: 1.2;
+        }
+
+        .main-desc {
+            margin: 4px 0 0;
+            font-size: 13.5px;
+            color: var(--muted);
+        }
+
+        .quick-launches {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .btn-solid {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 9px 15px;
+            border-radius: 6px;
+            background-color: var(--plum);
+            color: #FFFFFF;
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 600;
+            border: 1px solid var(--plum);
+            transition: background-color 0.14s ease;
+        }
+
+        .btn-solid:hover {
+            background-color: var(--plum-dark);
+            color: #FFFFFF;
+        }
+
+        .btn-ghost {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 9px 15px;
+            border-radius: 6px;
+            background-color: var(--surface);
+            color: var(--ink);
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 600;
+            border: 1px solid var(--line-strong);
+            transition: border-color 0.14s ease, color 0.14s ease;
+        }
+
+        .btn-ghost:hover {
+            border-color: var(--plum);
+            color: var(--plum);
+        }
+
+        /* Swiss-Grid Horizontal Directory Bands */
+        .directory-stack {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .dir-band {
+            background-color: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            display: grid;
+            grid-template-columns: 240px minmax(0, 1fr);
+            overflow: hidden;
+        }
+
+        .dir-band-info {
+            padding: 22px 22px;
+            border-right: 1px solid var(--line);
+            background-color: #FCFBFE;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 14px;
+        }
+
+        .dir-band-title {
+            margin: 0;
+            font-size: 16px;
+            font-weight: 700;
+            letter-spacing: -0.015em;
+            color: var(--ink);
+        }
+
+        .dir-band-copy {
+            margin: 6px 0 0;
+            font-size: 12.5px;
+            line-height: 1.5;
+            color: var(--muted);
+        }
+
+        .dir-band-link {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--plum);
+            text-decoration: none;
+        }
+
+        .dir-band-link:hover {
+            text-decoration: underline;
+        }
+
+        .dir-band-rows {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .dir-row {
+            display: grid;
+            grid-template-columns: 22px minmax(0, 1fr) auto;
+            align-items: center;
+            gap: 14px;
+            padding: 16px 22px;
+            text-decoration: none;
+            color: var(--ink);
+            border-left: 3px solid transparent;
+            transition: background-color 0.12s ease, border-left-color 0.12s ease;
+        }
+
+        .dir-row + .dir-row {
+            border-top: 1px solid var(--line);
+        }
+
+        .dir-row:hover {
+            background-color: var(--plum-tint);
+            border-left-color: var(--plum);
+        }
+
+        .dir-row-icon {
+            color: var(--muted);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: color 0.12s ease;
+        }
+
+        .dir-row:hover .dir-row-icon {
+            color: var(--plum);
+        }
+
+        .dir-row-name {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--ink);
+            line-height: 1.3;
+        }
+
+        .dir-row-desc {
+            font-size: 12.5px;
+            color: var(--muted);
+            margin-top: 2px;
+            line-height: 1.4;
+        }
+
+        .dir-row-desc code {
+            font-family: 'IBM Plex Mono', monospace;
+            font-size: 11px;
+            color: var(--ink-2);
+            background-color: var(--canvas);
+            padding: 1px 4px;
+            border-radius: 3px;
+        }
+
+        .dir-row-right {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            white-space: nowrap;
+        }
+
+        .role-text {
+            font-family: 'IBM Plex Mono', monospace;
+            font-size: 11px;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        .dir-arrow {
+            color: var(--line-strong);
+            transition: transform 0.12s ease, color 0.12s ease;
+        }
+
+        .dir-row:hover .dir-arrow {
+            color: var(--plum);
+            transform: translateX(3px);
+        }
+
+        .d-none {
+            display: none !important;
+        }
+
+        /* Responsive Tablet & Mobile */
+        @media (max-width: 1024px) {
+            .app-layout {
+                grid-template-columns: 1fr;
+            }
+
+            .brand-rail {
+                position: static;
+                height: auto;
+                border-right: 0;
+                border-bottom: 1px solid var(--line);
+                padding: 18px 20px;
+            }
+
+            .brand-plate {
+                flex-direction: row;
+                align-items: center;
+                gap: 16px;
+                padding: 6px 0 16px;
+            }
+
+            .brand-logo-img {
+                width: 68px;
+                height: 68px;
+                margin-left: 0;
+            }
+
+            .clock-block {
+                display: flex;
+                align-items: baseline;
+                justify-content: space-between;
+                padding: 14px 0;
+            }
+
+            .clock-block .field-label {
+                display: none;
+            }
+
+            .clock-time {
+                font-size: 20px;
+            }
+
+            .workspace-main {
+                padding: 24px 20px 32px;
+            }
+        }
+
+        @media (max-width: 720px) {
+            .dir-band {
+                grid-template-columns: 1fr;
+            }
+
+            .dir-band-info {
+                border-right: 0;
+                border-bottom: 1px solid var(--line);
+                padding: 16px 18px;
+            }
+
+            .dir-row {
+                padding: 14px 16px;
+            }
+
+            .role-text {
+                display: none;
+            }
+        }
+    </style>
 </head>
-<body class="d-flex flex-column min-vh-100">
+<body>
 
-    <!-- Top Utility Bar -->
-    <header class="hub-topbar px-3 px-md-4 d-flex align-items-center">
-        <div class="hub-shell d-flex align-items-center justify-content-between gap-3 py-2">
-            <div class="d-flex align-items-center gap-2">
-                <button id="portal-back-btn" type="button" onclick="orbizGoBack()" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1" title="Kembali ke halaman sebelumnya" style="padding: 0.22rem 0.55rem; font-size: 0.78rem;">
+    <div class="app-layout">
+
+        <!-- Left Brand & Control Rail -->
+        <aside class="brand-rail">
+            <div class="rail-top">
+                <button id="portal-back-btn" type="button" onclick="orbizGoBack()" class="back-link" title="Kembali ke halaman sebelumnya">
                     <i data-lucide="arrow-left" style="width: 13px; height: 13px;"></i>
-                    <span class="d-none d-sm-inline">Back</span>
+                    <span>Back</span>
                 </button>
-                <a class="d-inline-flex align-items-center gap-2 text-decoration-none text-white fw-semibold" href="index.html" style="font-family: 'Outfit', sans-serif; font-size: 0.95rem;">
-                    <img src="assets/images/orbizlogo.png" alt="ORBIZ" width="22" height="22" class="rounded-1">
-                    <span>ORBIZ</span>
-                    <span class="text-secondary fw-normal">/</span>
-                    <span class="text-secondary fw-normal">Operational Hub</span>
-                </a>
+                <span class="env-label">OPERATIONAL HUB</span>
             </div>
 
-            <div class="d-flex align-items-center gap-2 gap-md-3">
-                <span id="portal-clock" class="hub-clock d-none d-sm-inline-block">--:--:--</span>
-                <span id="portal-auth-info" class="small text-secondary d-none">
-                    <strong class="text-white" id="portal-username"></strong>
-                    <span id="portal-role" class="hub-tag ms-1 text-uppercase"></span>
-                </span>
-                <a id="portal-login-btn" href="login.html" class="btn btn-outline-light btn-sm d-inline-flex align-items-center gap-1" style="padding: 0.24rem 0.65rem; font-size: 0.78rem;">
-                    <i data-lucide="lock" style="width: 13px; height: 13px;"></i>
-                    <span>Sign In</span>
-                </a>
-                <button id="portal-logout-btn" type="button" class="btn btn-outline-secondary btn-sm d-none" style="padding: 0.24rem 0.6rem; font-size: 0.78rem;">
-                    Logout
-                </button>
+            <div class="brand-plate">
+                <img src="assets/images/orbizlogo.png" alt="Logo ORBIZ" class="brand-logo-img">
+                <p class="brand-sub">Portal operasional live streaming untuk AI Monitoring ORCA, MCR, dan manajemen jadwal.</p>
             </div>
-        </div>
-    </header>
 
-    <!-- Main Operational Console -->
-    <main class="flex-grow-1 d-flex align-items-center px-3 px-md-4 py-4">
-        <div class="hub-shell">
-            <div class="hub-frame">
+            <div class="clock-block">
+                <span class="field-label">Waktu Lokal (WIB)</span>
+                <div id="portal-clock" class="clock-time">--:--:--</div>
+                <div id="portal-date" class="clock-date">Memuat tanggal...</div>
+            </div>
 
-                <!-- Console Header -->
-                <div class="hub-frame-head">
-                    <div class="d-flex align-items-center gap-3">
-                        <img src="assets/images/orbizlogo.png" alt="Logo ORBIZ" class="hub-brand-mark">
+            <div class="branch-block">
+                <span class="field-label">Cabang MCR Aktif</span>
+                <div class="branch-switch" role="group" aria-label="Pilih cabang MCR">
+                    <button type="button" class="branch-btn active" data-branch="Jakarta">Jakarta</button>
+                    <button type="button" class="branch-btn" data-branch="Bandung">Bandung</button>
+                </div>
+                <div class="branch-meta">
+                    <span id="branch-studio-count">17 Studio MCR</span>
+                    <code id="branch-db-id">orbiz-ls-dash</code>
+                </div>
+            </div>
+
+            <div class="rail-footer">
+                <div id="portal-auth-info" class="account-row d-none">
+                    <div>
+                        <div class="account-name" id="portal-username"></div>
+                        <div class="account-role" id="portal-role"></div>
+                    </div>
+                    <button id="portal-logout-btn" type="button" class="btn-logout-inline">Logout</button>
+                </div>
+
+                <a id="portal-login-btn" href="login.html" class="btn-rail-primary">
+                    <i data-lucide="lock" style="width: 14px; height: 14px;"></i>
+                    <span>Sign In Admin / Superadmin</span>
+                </a>
+
+                <div class="copyright-note">&copy; 2026 ORBIZ Operational Suite</div>
+            </div>
+        </aside>
+
+        <!-- Right Workspace Directory -->
+        <main class="workspace-main">
+            <header class="main-head">
+                <div>
+                    <h1 class="main-title">Pilih Layanan Operasional</h1>
+                    <p class="main-desc">Akses langsung ke monitor host AI, ruang kontrol MCR cabang <strong id="head-branch-name">Jakarta</strong>, dan sinkronisasi data.</p>
+                </div>
+                <div class="quick-launches">
+                    <a href="monitor.html" class="btn-solid">
+                        <i data-lucide="video" style="width: 15px; height: 15px;"></i>
+                        <span>Buka AI Monitor</span>
+                    </a>
+                    <a id="mcr-fids-cta" href="mcr/?branch=Jakarta" class="btn-ghost">
+                        <i data-lucide="tv" style="width: 15px; height: 15px;"></i>
+                        <span>Buka FIDS <span id="cta-branch-code">JKT</span></span>
+                    </a>
+                </div>
+            </header>
+
+            <div class="directory-stack">
+
+                <!-- 1. AI Monitoring ORCA -->
+                <section class="dir-band" aria-labelledby="sec-orca">
+                    <div class="dir-band-info">
                         <div>
-                            <h1 class="hub-heading">Direktori Operasional Studio</h1>
-                            <div class="small text-secondary mt-1">Pilih layanan monitoring AI, kontrol studio MCR, atau pengelolaan jadwal &amp; sinkronisasi spreadsheet.</div>
+                            <h2 id="sec-orca" class="dir-band-title">AI Monitoring ORCA</h2>
+                            <p class="dir-band-copy">Pemantauan kamera host real-time untuk metrik wajah, arah pandang, dan durasi bicara.</p>
                         </div>
+                        <a href="monitor.html" class="dir-band-link">
+                            <span>Masuk Monitor</span>
+                            <i data-lucide="arrow-up-right" style="width: 14px; height: 14px;"></i>
+                        </a>
                     </div>
-                    <div class="d-flex align-items-center gap-2">
-                        <span class="small text-secondary d-none d-sm-inline">Cabang MCR:</span>
-                        <div class="hub-seg" role="group" aria-label="Pilih cabang MCR">
-                            <button type="button" class="hub-seg-btn active" data-branch="Jakarta">Jakarta (JKT)</button>
-                            <button type="button" class="hub-seg-btn" data-branch="Bandung">Bandung (BDG)</button>
-                        </div>
-                    </div>
-                </div>
 
-                <!-- Primary 2-Column Split: AI Monitoring ORCA | MCR -->
-                <div class="hub-grid">
-
-                    <!-- Pane 1: AI Monitoring ORCA -->
-                    <section class="hub-pane" aria-labelledby="mod-orca-title">
-                        <div class="hub-pane-head">
-                            <h2 id="mod-orca-title" class="hub-pane-title">
-                                <span class="hub-section-icon" style="color: #60A5FA;">
-                                    <i data-lucide="radio" style="width: 14px; height: 14px;"></i>
-                                </span>
-                                <span>AI Monitoring ORCA</span>
-                            </h2>
-                            <a href="monitor.html" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1" style="padding: 0.28rem 0.7rem; font-size: 0.78rem;">
-                                <span>Buka Monitor</span>
-                                <i data-lucide="arrow-right" style="width: 13px; height: 13px;"></i>
-                            </a>
-                        </div>
-
-                        <div class="hub-list">
-                            <a href="monitor.html" class="hub-item is-primary">
-                                <div class="hub-item-left">
-                                    <span class="hub-item-icon"><i data-lucide="video" style="width: 16px; height: 16px;"></i></span>
-                                    <div>
-                                        <div class="hub-item-name">Live Host Monitor</div>
-                                        <div class="hub-item-meta">Deteksi wajah, arah pandang kamera, dan aktivitas bicara secara real-time.</div>
-                                    </div>
-                                </div>
-                                <span class="hub-tag">Operator</span>
-                            </a>
-
-                            <a href="admin.html" class="hub-item">
-                                <div class="hub-item-left">
-                                    <span class="hub-item-icon"><i data-lucide="monitor-check" style="width: 16px; height: 16px;"></i></span>
-                                    <div>
-                                        <div class="hub-item-name">Command Center</div>
-                                        <div class="hub-item-meta">Pantau status studio aktif dan kelola jadwal cabang Jakarta &amp; Bandung.</div>
-                                    </div>
-                                </div>
-                                <span class="hub-tag">Admin</span>
-                            </a>
-
-                            <a href="superadmin.html" class="hub-item">
-                                <div class="hub-item-left">
-                                    <span class="hub-item-icon"><i data-lucide="bar-chart-3" style="width: 16px; height: 16px;"></i></span>
-                                    <div>
-                                        <div class="hub-item-name">Analytics &amp; Account</div>
-                                        <div class="hub-item-meta">Riwayat log sesi AI Monitoring, ekspor CSV, dan manajemen akun.</div>
-                                    </div>
-                                </div>
-                                <span class="hub-tag">Superadmin</span>
-                            </a>
-                        </div>
-                    </section>
-
-                    <!-- Pane 2: MCR (Master Control Room) -->
-                    <section class="hub-pane" aria-labelledby="mod-mcr-title">
-                        <div class="hub-pane-head">
-                            <h2 id="mod-mcr-title" class="hub-pane-title">
-                                <span class="hub-section-icon" style="color: #FBBF24;">
-                                    <i data-lucide="tv" style="width: 14px; height: 14px;"></i>
-                                </span>
-                                <span>MCR</span>
-                                <span id="mcr-active-branch-tag" class="hub-tag">Jakarta</span>
-                            </h2>
-                            <a id="mcr-fids-cta" href="mcr/?branch=Jakarta" class="btn btn-outline-light btn-sm d-inline-flex align-items-center gap-1" style="padding: 0.28rem 0.7rem; font-size: 0.78rem;">
-                                <span>Buka FIDS</span>
-                                <i data-lucide="arrow-right" style="width: 13px; height: 13px;"></i>
-                            </a>
-                        </div>
-
-                        <div class="hub-list">
-                            <a id="mcr-link-fids" href="mcr/?branch=Jakarta" class="hub-item is-primary is-mcr">
-                                <div class="hub-item-left">
-                                    <span class="hub-item-icon"><i data-lucide="calendar-clock" style="width: 16px; height: 16px;"></i></span>
-                                    <div>
-                                        <div class="hub-item-name">Live Departure Schedule (FIDS)</div>
-                                        <div class="hub-item-meta">Papan jadwal tayang studio &amp; panel editor jadwal (<code>Ctrl+Shift+A</code>).</div>
-                                    </div>
-                                </div>
-                                <span class="hub-tag" data-mcr-branch-badge>JKT</span>
-                            </a>
-
-                            <a id="mcr-link-operator" href="mcr/operator.html?branch=Jakarta" class="hub-item">
-                                <div class="hub-item-left">
-                                    <span class="hub-item-icon"><i data-lucide="headset" style="width: 16px; height: 16px;"></i></span>
-                                    <div>
-                                        <div class="hub-item-name">Operator Command Center</div>
-                                        <div class="hub-item-meta">Pantau alert mic silence, manual help, timer backup, dan direct message.</div>
-                                    </div>
-                                </div>
-                                <span class="hub-tag" data-mcr-branch-badge>JKT</span>
-                            </a>
-
-                            <a id="mcr-link-host" href="mcr/host.html?branch=Jakarta" class="hub-item">
-                                <div class="hub-item-left">
-                                    <span class="hub-item-icon"><i data-lucide="mic" style="width: 16px; height: 16px;"></i></span>
-                                    <div>
-                                        <div class="hub-item-name">Host Studio Panel</div>
-                                        <div class="hub-item-meta">Panel bantuan cepat dan sensor audio mikrofon pada komputer studio.</div>
-                                    </div>
-                                </div>
-                                <span class="hub-tag" data-mcr-branch-badge>JKT</span>
-                            </a>
-                        </div>
-                    </section>
-
-                </div>
-
-                <!-- Bottom Full-Width Band: Management Data -->
-                <section class="hub-bottom-band" aria-labelledby="mod-data-title">
-                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
-                        <h2 id="mod-data-title" class="hub-pane-title">
-                            <span class="hub-section-icon" style="color: #34D399;">
-                                <i data-lucide="database" style="width: 14px; height: 14px;"></i>
+                    <div class="dir-band-rows">
+                        <a href="monitor.html" class="dir-row">
+                            <span class="dir-row-icon"><i data-lucide="video" style="width: 18px; height: 18px;"></i></span>
+                            <div>
+                                <div class="dir-row-name">Live Host Monitor</div>
+                                <div class="dir-row-desc">Jalankan deteksi wajah, gaze tracking, dan suara saat host sedang live.</div>
+                            </div>
+                            <span class="dir-row-right">
+                                <span class="role-text">Operator</span>
+                                <i data-lucide="arrow-right" class="dir-arrow" style="width: 16px; height: 16px;"></i>
                             </span>
-                            <span>Management Data</span>
-                        </h2>
-                        <a href="data-management.html" class="small text-secondary text-decoration-none d-inline-flex align-items-center gap-1">
-                            <span>Buka Workspace Penuh</span>
-                            <i data-lucide="arrow-up-right" style="width: 13px; height: 13px;"></i>
-                        </a>
-                    </div>
-
-                    <div class="hub-bottom-grid">
-                        <a href="data-management.html?tab=schedule" class="hub-item is-primary is-data">
-                            <div class="hub-item-left">
-                                <span class="hub-item-icon"><i data-lucide="file-up" style="width: 16px; height: 16px;"></i></span>
-                                <div>
-                                    <div class="hub-item-name">Upload Schedule (Sync 2 Arah)</div>
-                                    <div class="hub-item-meta">Impor jadwal Excel/CSV ke ORCA dan otomatis tersinkron ke MCR Jakarta atau Bandung.</div>
-                                </div>
-                            </div>
-                            <span class="hub-tag">Admin</span>
                         </a>
 
-                        <a href="data-management.html?tab=sheets-sync" class="hub-item is-primary is-data">
-                            <div class="hub-item-left">
-                                <span class="hub-item-icon"><i data-lucide="sheet" style="width: 16px; height: 16px;"></i></span>
-                                <div>
-                                    <div class="hub-item-name">Live Streaming Spreadsheet Sync</div>
-                                    <div class="hub-item-meta">Gabungan 7-Key AI Monitoring + Log MCR langsung ke tab <code>LIVE_STREAMING_SYNC</code>.</div>
-                                </div>
+                        <a href="admin.html" class="dir-row">
+                            <span class="dir-row-icon"><i data-lucide="monitor-check" style="width: 18px; height: 18px;"></i></span>
+                            <div>
+                                <div class="dir-row-name">Command Center</div>
+                                <div class="dir-row-desc">Cek status studio aktif dan atur jadwal cabang Jakarta &amp; Bandung.</div>
                             </div>
-                            <span class="hub-tag">Superadmin</span>
+                            <span class="dir-row-right">
+                                <span class="role-text">Admin</span>
+                                <i data-lucide="arrow-right" class="dir-arrow" style="width: 16px; height: 16px;"></i>
+                            </span>
+                        </a>
+
+                        <a href="superadmin.html" class="dir-row">
+                            <span class="dir-row-icon"><i data-lucide="bar-chart-3" style="width: 18px; height: 18px;"></i></span>
+                            <div>
+                                <div class="dir-row-name">Analytics &amp; Account</div>
+                                <div class="dir-row-desc">Riwayat log sesi AI Monitoring, ekspor CSV, dan pengelolaan akun.</div>
+                            </div>
+                            <span class="dir-row-right">
+                                <span class="role-text">Superadmin</span>
+                                <i data-lucide="arrow-right" class="dir-arrow" style="width: 16px; height: 16px;"></i>
+                            </span>
                         </a>
                     </div>
                 </section>
 
-                <!-- Grounded System Reference Strip -->
-                <div class="hub-status-strip">
-                    <div>
-                        DB aktif: <code>ai-monitoring-orca-8cfb3</code> · <code>orbiz-ls-dash</code> (JKT) · <code>orbizls-bdg-system</code> (BDG)
+                <!-- 2. Master Control Room (MCR) -->
+                <section class="dir-band" aria-labelledby="sec-mcr">
+                    <div class="dir-band-info">
+                        <div>
+                            <h2 id="sec-mcr" class="dir-band-title">Master Control Room</h2>
+                            <p class="dir-band-copy">Layar jadwal tayang FIDS, pusat alert operator studio, dan tombol bantuan host.</p>
+                        </div>
+                        <a id="mcr-band-link" href="mcr/?branch=Jakarta" class="dir-band-link">
+                            <span>Buka MCR <span id="band-branch-name">Jakarta</span></span>
+                            <i data-lucide="arrow-up-right" style="width: 14px; height: 14px;"></i>
+                        </a>
                     </div>
-                    <div>&copy; 2026 ORBIZ Operational Suite</div>
-                </div>
+
+                    <div class="dir-band-rows">
+                        <a id="mcr-link-fids" href="mcr/?branch=Jakarta" class="dir-row">
+                            <span class="dir-row-icon"><i data-lucide="calendar-clock" style="width: 18px; height: 18px;"></i></span>
+                            <div>
+                                <div class="dir-row-name">Live Departure Schedule (FIDS)</div>
+                                <div class="dir-row-desc">Papan jadwal tayang real-time dan editor jadwal admin (<code>Ctrl+Shift+A</code>).</div>
+                            </div>
+                            <span class="dir-row-right">
+                                <span class="role-text" data-mcr-branch-badge>JKT</span>
+                                <i data-lucide="arrow-right" class="dir-arrow" style="width: 16px; height: 16px;"></i>
+                            </span>
+                        </a>
+
+                        <a id="mcr-link-operator" href="mcr/operator.html?branch=Jakarta" class="dir-row">
+                            <span class="dir-row-icon"><i data-lucide="headset" style="width: 18px; height: 18px;"></i></span>
+                            <div>
+                                <div class="dir-row-name">Operator Command Center</div>
+                                <div class="dir-row-desc">Tangani alert mic silence, manual help, backup timer, dan pesan operator.</div>
+                            </div>
+                            <span class="dir-row-right">
+                                <span class="role-text" data-mcr-branch-badge>JKT</span>
+                                <i data-lucide="arrow-right" class="dir-arrow" style="width: 16px; height: 16px;"></i>
+                            </span>
+                        </a>
+
+                        <a id="mcr-link-host" href="mcr/host.html?branch=Jakarta" class="dir-row">
+                            <span class="dir-row-icon"><i data-lucide="mic" style="width: 18px; height: 18px;"></i></span>
+                            <div>
+                                <div class="dir-row-name">Host Studio Panel</div>
+                                <div class="dir-row-desc">Panel bantuan cepat dan sensor mikrofon pada perangkat di dalam studio.</div>
+                            </div>
+                            <span class="dir-row-right">
+                                <span class="role-text" data-mcr-branch-badge>JKT</span>
+                                <i data-lucide="arrow-right" class="dir-arrow" style="width: 16px; height: 16px;"></i>
+                            </span>
+                        </a>
+                    </div>
+                </section>
+
+                <!-- 3. Management Data -->
+                <section class="dir-band" aria-labelledby="sec-data">
+                    <div class="dir-band-info">
+                        <div>
+                            <h2 id="sec-data" class="dir-band-title">Management Data</h2>
+                            <p class="dir-band-copy">Upload jadwal 2 arah ORCA &amp; MCR serta sinkronisasi hasil live streaming ke Google Sheets.</p>
+                        </div>
+                        <a href="data-management.html" class="dir-band-link">
+                            <span>Buka Workspace</span>
+                            <i data-lucide="arrow-up-right" style="width: 14px; height: 14px;"></i>
+                        </a>
+                    </div>
+
+                    <div class="dir-band-rows">
+                        <a href="data-management.html?tab=schedule" class="dir-row">
+                            <span class="dir-row-icon"><i data-lucide="file-up" style="width: 18px; height: 18px;"></i></span>
+                            <div>
+                                <div class="dir-row-name">Upload Schedule (Sync 2 Arah)</div>
+                                <div class="dir-row-desc">Unggah Excel/CSV sekali, otomatis tersinkron ke ORCA dan MCR Jakarta atau Bandung.</div>
+                            </div>
+                            <span class="dir-row-right">
+                                <span class="role-text">Admin</span>
+                                <i data-lucide="arrow-right" class="dir-arrow" style="width: 16px; height: 16px;"></i>
+                            </span>
+                        </a>
+
+                        <a href="data-management.html?tab=sheets-sync" class="dir-row">
+                            <span class="dir-row-icon"><i data-lucide="sheet" style="width: 18px; height: 18px;"></i></span>
+                            <div>
+                                <div class="dir-row-name">Live Streaming Spreadsheet Sync</div>
+                                <div class="dir-row-desc">1 tabel gabungan 7-Key (ORCA + MCR) langsung ke tab <code>LIVE_STREAMING_SYNC</code>.</div>
+                            </div>
+                            <span class="dir-row-right">
+                                <span class="role-text">Superadmin</span>
+                                <i data-lucide="arrow-right" class="dir-arrow" style="width: 16px; height: 16px;"></i>
+                            </span>
+                        </a>
+                    </div>
+                </section>
 
             </div>
-        </div>
-    </main>
+        </main>
+    </div>
 
     <script>
         try { lucide.createIcons(); } catch (e) { console.warn(e); }
 
-        // Disable Back button on portal root if tab has no prior history
         const portalBackBtn = document.getElementById('portal-back-btn');
         if (portalBackBtn && window.history.length <= 1) {
             portalBackBtn.disabled = true;
-            portalBackBtn.style.opacity = '0.4';
             portalBackBtn.title = 'Belum ada halaman sebelumnya';
         }
 
-        // MCR Branch Selector (persists in localStorage and updates all MCR links)
+        // Branch switcher synced with MCR (`orbiz_mcr_branch`)
         const BRANCH_STORAGE_KEY = 'orbiz_mcr_branch';
-        const segButtons = Array.from(document.querySelectorAll('.hub-seg-btn[data-branch]'));
+        const branchMetaMap = {
+            Jakarta: { code: 'JKT', studios: '17 Studio MCR', db: 'orbiz-ls-dash' },
+            Bandung: { code: 'BDG', studios: '30 Studio MCR', db: 'orbizls-bdg-system' }
+        };
+
+        const branchBtns = Array.from(document.querySelectorAll('.branch-btn[data-branch]'));
         const fidsCta = document.getElementById('mcr-fids-cta');
+        const bandLink = document.getElementById('mcr-band-link');
         const linkFids = document.getElementById('mcr-link-fids');
         const linkOperator = document.getElementById('mcr-link-operator');
         const linkHost = document.getElementById('mcr-link-host');
-        const activeBranchTag = document.getElementById('mcr-active-branch-tag');
+        const headBranchName = document.getElementById('head-branch-name');
+        const bandBranchName = document.getElementById('band-branch-name');
+        const ctaBranchCode = document.getElementById('cta-branch-code');
+        const studioCountEl = document.getElementById('branch-studio-count');
+        const branchDbEl = document.getElementById('branch-db-id');
         const branchBadges = Array.from(document.querySelectorAll('[data-mcr-branch-badge]'));
 
         function applyMcrBranch(branch) {
             const resolved = String(branch || '').toLowerCase() === 'bandung' ? 'Bandung' : 'Jakarta';
-            const suffix = resolved === 'Bandung' ? 'BDG' : 'JKT';
+            const meta = branchMetaMap[resolved];
             try { localStorage.setItem(BRANCH_STORAGE_KEY, resolved); } catch {}
 
-            segButtons.forEach((btn) => {
-                btn.classList.toggle('active', btn.dataset.branch === resolved);
-            });
-            if (activeBranchTag) activeBranchTag.textContent = resolved;
-            branchBadges.forEach((el) => { el.textContent = suffix; });
+            branchBtns.forEach((btn) => btn.classList.toggle('active', btn.dataset.branch === resolved));
+            if (headBranchName) headBranchName.textContent = resolved;
+            if (bandBranchName) bandBranchName.textContent = resolved;
+            if (ctaBranchCode) ctaBranchCode.textContent = meta.code;
+            if (studioCountEl) studioCountEl.textContent = meta.studios;
+            if (branchDbEl) branchDbEl.textContent = meta.db;
+            branchBadges.forEach((el) => { el.textContent = meta.code; });
 
             const q = `?branch=${encodeURIComponent(resolved)}`;
             if (fidsCta) fidsCta.href = `mcr/${q}`;
+            if (bandLink) bandLink.href = `mcr/${q}`;
             if (linkFids) linkFids.href = `mcr/${q}`;
             if (linkOperator) linkOperator.href = `mcr/operator.html${q}`;
             if (linkHost) linkHost.href = `mcr/host.html${q}`;
         }
 
-        segButtons.forEach((btn) => {
+        branchBtns.forEach((btn) => {
             btn.addEventListener('click', () => applyMcrBranch(btn.dataset.branch));
         });
 
@@ -287,46 +869,45 @@
             applyMcrBranch('Jakarta');
         }
 
-        // Live local clock (tabular numerals)
+        // Live local WIB clock
         const clockEl = document.getElementById('portal-clock');
-        function updatePortalClock() {
-            if (!clockEl) return;
+        const dateEl = document.getElementById('portal-date');
+        function updateClock() {
             const now = new Date();
-            const datePart = now.toLocaleDateString('id-ID', {
-                day: '2-digit',
-                month: 'short',
-                year: 'numeric',
-            });
-            const timePart = now.toLocaleTimeString('id-ID', {
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-                hour12: false,
-            });
-            clockEl.textContent = `${datePart} · ${timePart}`;
+            if (clockEl) {
+                clockEl.textContent = now.toLocaleTimeString('id-ID', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                    hour12: false
+                });
+            }
+            if (dateEl) {
+                dateEl.textContent = now.toLocaleDateString('id-ID', {
+                    weekday: 'long',
+                    day: '2-digit',
+                    month: 'long',
+                    year: 'numeric'
+                });
+            }
         }
-        updatePortalClock();
-        setInterval(updatePortalClock, 1000);
+        updateClock();
+        setInterval(updateClock, 1000);
 
-        // Reflect current sessionStorage login state (no database write)
+        // Reflect current login session (read-only)
         try {
             const auth = JSON.parse(sessionStorage.getItem('orca_auth') || 'null');
             if (auth && auth.username) {
                 document.getElementById('portal-username').textContent = auth.username;
-                const roleEl = document.getElementById('portal-role');
-                if (roleEl) roleEl.textContent = auth.role || '';
+                document.getElementById('portal-role').textContent = auth.role || '';
                 document.getElementById('portal-auth-info').classList.remove('d-none');
                 document.getElementById('portal-login-btn').classList.add('d-none');
-                const logoutBtn = document.getElementById('portal-logout-btn');
-                logoutBtn.classList.remove('d-none');
-                logoutBtn.addEventListener('click', () => {
+                document.getElementById('portal-logout-btn').addEventListener('click', () => {
                     sessionStorage.removeItem('orca_auth');
                     window.location.reload();
                 });
             }
-        } catch {
-            // ignore storage errors
-        }
+        } catch {}
     </script>
 </body>
 </html>
