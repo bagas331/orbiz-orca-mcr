@@ -17,7 +17,7 @@
     <script src="https://unpkg.com/lucide@latest"></script>
 
     <!-- Shared ORCA Stylesheet -->
-    <link rel="stylesheet" href="assets/css/style.css?v=7">
+    <link rel="stylesheet" href="assets/css/style.css?v=8">
     <script src="assets/js/nav-back.js"></script>
 </head>
 <body class="d-flex flex-column min-vh-100">
@@ -62,9 +62,12 @@
 
                 <!-- Console Header -->
                 <div class="hub-frame-head">
-                    <div>
-                        <h1 class="hub-heading">Direktori Operasional Studio</h1>
-                        <div class="small text-secondary mt-1">Pilih layanan monitoring AI, kontrol studio MCR, atau pengelolaan jadwal &amp; sinkronisasi spreadsheet.</div>
+                    <div class="d-flex align-items-center gap-3">
+                        <img src="assets/images/orbizlogo.png" alt="Logo ORBIZ" class="hub-brand-mark">
+                        <div>
+                            <h1 class="hub-heading">Direktori Operasional Studio</h1>
+                            <div class="small text-secondary mt-1">Pilih layanan monitoring AI, kontrol studio MCR, atau pengelolaan jadwal &amp; sinkronisasi spreadsheet.</div>
+                        </div>
                     </div>
                     <div class="d-flex align-items-center gap-2">
                         <span class="small text-secondary d-none d-sm-inline">Cabang MCR:</span>
@@ -82,7 +85,9 @@
                     <section class="hub-pane" aria-labelledby="mod-orca-title">
                         <div class="hub-pane-head">
                             <h2 id="mod-orca-title" class="hub-pane-title">
-                                <i data-lucide="radio" class="text-secondary" style="width: 16px; height: 16px;"></i>
+                                <span class="hub-section-icon" style="color: #60A5FA;">
+                                    <i data-lucide="radio" style="width: 14px; height: 14px;"></i>
+                                </span>
                                 <span>AI Monitoring ORCA</span>
                             </h2>
                             <a href="monitor.html" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1" style="padding: 0.28rem 0.7rem; font-size: 0.78rem;">
@@ -93,25 +98,34 @@
 
                         <div class="hub-list">
                             <a href="monitor.html" class="hub-item is-primary">
-                                <div>
-                                    <div class="hub-item-name">Live Host Monitor</div>
-                                    <div class="hub-item-meta">Deteksi wajah, arah pandang kamera, dan aktivitas bicara secara real-time.</div>
+                                <div class="hub-item-left">
+                                    <span class="hub-item-icon"><i data-lucide="video" style="width: 16px; height: 16px;"></i></span>
+                                    <div>
+                                        <div class="hub-item-name">Live Host Monitor</div>
+                                        <div class="hub-item-meta">Deteksi wajah, arah pandang kamera, dan aktivitas bicara secara real-time.</div>
+                                    </div>
                                 </div>
                                 <span class="hub-tag">Operator</span>
                             </a>
 
                             <a href="admin.html" class="hub-item">
-                                <div>
-                                    <div class="hub-item-name">Command Center</div>
-                                    <div class="hub-item-meta">Pantau status studio aktif dan kelola jadwal cabang Jakarta &amp; Bandung.</div>
+                                <div class="hub-item-left">
+                                    <span class="hub-item-icon"><i data-lucide="monitor-check" style="width: 16px; height: 16px;"></i></span>
+                                    <div>
+                                        <div class="hub-item-name">Command Center</div>
+                                        <div class="hub-item-meta">Pantau status studio aktif dan kelola jadwal cabang Jakarta &amp; Bandung.</div>
+                                    </div>
                                 </div>
                                 <span class="hub-tag">Admin</span>
                             </a>
 
                             <a href="superadmin.html" class="hub-item">
-                                <div>
-                                    <div class="hub-item-name">Analytics &amp; Account</div>
-                                    <div class="hub-item-meta">Riwayat log sesi AI Monitoring, ekspor CSV, dan manajemen akun.</div>
+                                <div class="hub-item-left">
+                                    <span class="hub-item-icon"><i data-lucide="bar-chart-3" style="width: 16px; height: 16px;"></i></span>
+                                    <div>
+                                        <div class="hub-item-name">Analytics &amp; Account</div>
+                                        <div class="hub-item-meta">Riwayat log sesi AI Monitoring, ekspor CSV, dan manajemen akun.</div>
+                                    </div>
                                 </div>
                                 <span class="hub-tag">Superadmin</span>
                             </a>
@@ -122,7 +136,9 @@
                     <section class="hub-pane" aria-labelledby="mod-mcr-title">
                         <div class="hub-pane-head">
                             <h2 id="mod-mcr-title" class="hub-pane-title">
-                                <i data-lucide="tv" class="text-secondary" style="width: 16px; height: 16px;"></i>
+                                <span class="hub-section-icon" style="color: #FBBF24;">
+                                    <i data-lucide="tv" style="width: 14px; height: 14px;"></i>
+                                </span>
                                 <span>MCR</span>
                                 <span id="mcr-active-branch-tag" class="hub-tag">Jakarta</span>
                             </h2>
@@ -133,26 +149,35 @@
                         </div>
 
                         <div class="hub-list">
-                            <a id="mcr-link-fids" href="mcr/?branch=Jakarta" class="hub-item is-primary">
-                                <div>
-                                    <div class="hub-item-name">Live Departure Schedule (FIDS)</div>
-                                    <div class="hub-item-meta">Papan jadwal tayang studio &amp; panel editor jadwal (<code>Ctrl+Shift+A</code>).</div>
+                            <a id="mcr-link-fids" href="mcr/?branch=Jakarta" class="hub-item is-primary is-mcr">
+                                <div class="hub-item-left">
+                                    <span class="hub-item-icon"><i data-lucide="calendar-clock" style="width: 16px; height: 16px;"></i></span>
+                                    <div>
+                                        <div class="hub-item-name">Live Departure Schedule (FIDS)</div>
+                                        <div class="hub-item-meta">Papan jadwal tayang studio &amp; panel editor jadwal (<code>Ctrl+Shift+A</code>).</div>
+                                    </div>
                                 </div>
                                 <span class="hub-tag" data-mcr-branch-badge>JKT</span>
                             </a>
 
                             <a id="mcr-link-operator" href="mcr/operator.html?branch=Jakarta" class="hub-item">
-                                <div>
-                                    <div class="hub-item-name">Operator Command Center</div>
-                                    <div class="hub-item-meta">Pantau alert mic silence, manual help, timer backup, dan direct message.</div>
+                                <div class="hub-item-left">
+                                    <span class="hub-item-icon"><i data-lucide="headset" style="width: 16px; height: 16px;"></i></span>
+                                    <div>
+                                        <div class="hub-item-name">Operator Command Center</div>
+                                        <div class="hub-item-meta">Pantau alert mic silence, manual help, timer backup, dan direct message.</div>
+                                    </div>
                                 </div>
                                 <span class="hub-tag" data-mcr-branch-badge>JKT</span>
                             </a>
 
                             <a id="mcr-link-host" href="mcr/host.html?branch=Jakarta" class="hub-item">
-                                <div>
-                                    <div class="hub-item-name">Host Studio Panel</div>
-                                    <div class="hub-item-meta">Panel bantuan cepat dan sensor audio mikrofon pada komputer studio.</div>
+                                <div class="hub-item-left">
+                                    <span class="hub-item-icon"><i data-lucide="mic" style="width: 16px; height: 16px;"></i></span>
+                                    <div>
+                                        <div class="hub-item-name">Host Studio Panel</div>
+                                        <div class="hub-item-meta">Panel bantuan cepat dan sensor audio mikrofon pada komputer studio.</div>
+                                    </div>
                                 </div>
                                 <span class="hub-tag" data-mcr-branch-badge>JKT</span>
                             </a>
@@ -165,7 +190,9 @@
                 <section class="hub-bottom-band" aria-labelledby="mod-data-title">
                     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
                         <h2 id="mod-data-title" class="hub-pane-title">
-                            <i data-lucide="database" class="text-secondary" style="width: 16px; height: 16px;"></i>
+                            <span class="hub-section-icon" style="color: #34D399;">
+                                <i data-lucide="database" style="width: 14px; height: 14px;"></i>
+                            </span>
                             <span>Management Data</span>
                         </h2>
                         <a href="data-management.html" class="small text-secondary text-decoration-none d-inline-flex align-items-center gap-1">
@@ -175,18 +202,24 @@
                     </div>
 
                     <div class="hub-bottom-grid">
-                        <a href="data-management.html?tab=schedule" class="hub-item is-primary">
-                            <div>
-                                <div class="hub-item-name">Upload Schedule (Sync 2 Arah)</div>
-                                <div class="hub-item-meta">Impor jadwal Excel/CSV ke ORCA dan otomatis tersinkron ke MCR Jakarta atau Bandung.</div>
+                        <a href="data-management.html?tab=schedule" class="hub-item is-primary is-data">
+                            <div class="hub-item-left">
+                                <span class="hub-item-icon"><i data-lucide="file-up" style="width: 16px; height: 16px;"></i></span>
+                                <div>
+                                    <div class="hub-item-name">Upload Schedule (Sync 2 Arah)</div>
+                                    <div class="hub-item-meta">Impor jadwal Excel/CSV ke ORCA dan otomatis tersinkron ke MCR Jakarta atau Bandung.</div>
+                                </div>
                             </div>
                             <span class="hub-tag">Admin</span>
                         </a>
 
-                        <a href="data-management.html?tab=sheets-sync" class="hub-item is-primary">
-                            <div>
-                                <div class="hub-item-name">Live Streaming Spreadsheet Sync</div>
-                                <div class="hub-item-meta">Gabungan 7-Key AI Monitoring + Log MCR langsung ke tab <code>LIVE_STREAMING_SYNC</code>.</div>
+                        <a href="data-management.html?tab=sheets-sync" class="hub-item is-primary is-data">
+                            <div class="hub-item-left">
+                                <span class="hub-item-icon"><i data-lucide="sheet" style="width: 16px; height: 16px;"></i></span>
+                                <div>
+                                    <div class="hub-item-name">Live Streaming Spreadsheet Sync</div>
+                                    <div class="hub-item-meta">Gabungan 7-Key AI Monitoring + Log MCR langsung ke tab <code>LIVE_STREAMING_SYNC</code>.</div>
+                                </div>
                             </div>
                             <span class="hub-tag">Superadmin</span>
                         </a>

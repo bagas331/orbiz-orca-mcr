@@ -492,6 +492,70 @@ select option {
     transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 
+.hub-item-left {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.hub-item-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    border: 1px solid var(--theme-border);
+    background-color: #0D1119;
+    color: #9CA3AF;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: border-color 0.12s ease, color 0.12s ease;
+}
+
+.hub-item:hover .hub-item-icon {
+    border-color: #36445B;
+    color: #F3F4F6;
+}
+
+.hub-item.is-primary .hub-item-icon {
+    color: #60A5FA;
+    border-color: rgba(59, 130, 246, 0.3);
+}
+
+.hub-item.is-mcr .hub-item-icon {
+    color: #FBBF24;
+    border-color: rgba(251, 191, 36, 0.25);
+}
+
+.hub-item.is-data .hub-item-icon {
+    color: #34D399;
+    border-color: rgba(52, 211, 153, 0.25);
+}
+
+.hub-brand-mark {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    border: 1px solid var(--theme-border);
+    background-color: #0B0E14;
+    padding: 4px;
+    object-fit: contain;
+    flex-shrink: 0;
+}
+
+.hub-section-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    border: 1px solid var(--theme-border);
+    background-color: #0D1119;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
 .hub-item:hover {
     background-color: #181F2C;
     border-color: #2B3648;
