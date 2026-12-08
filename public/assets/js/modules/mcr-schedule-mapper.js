@@ -48,21 +48,40 @@ export function mapMcrGroupToOrganization(group) {
 }
 
 /**
- * Detect explicit branch from a studio/location hint, falling back to selectedBranch.
+ * Detect explicit branch from a row's branch/location/studio fields WITHOUT falling back.
+ * Returns canonical branch name ("Jakarta" | "Bandung") or null if unspecified.
  */
-export function resolveBranchName(item, selectedBranch = 'Jakarta') {
+export function detectExplicitBranch(item) {
+    if (!item || typeof item !== 'object') return null;
     const explicit = String(item?.branch || item?.location || '').trim().toLowerCase();
     for (const b of BRANCHES) {
-        if (explicit && (explicit.includes(b.name.toLowerCase()) || explicit === b.suffix.toLowerCase())) {
+        if (
+            explicit &&
+            (explicit.includes(b.name.toLowerCase()) ||
+                new RegExp(`\\b${b.suffix.toLowerCase()}\\b`).test(explicit))
+        ) {
             return b.name;
         }
     }
     const studioText = String(item?.studio || '').trim().toUpperCase();
     for (const b of BRANCHES) {
-        if (new RegExp(`\\b${b.suffix}\\b`).test(studioText) || studioText.includes(b.name.toUpperCase())) {
+        if (
+            studioText &&
+            (new RegExp(`\\b${b.suffix}\\b`).test(studioText) ||
+                studioText.includes(b.name.toUpperCase()))
+        ) {
             return b.name;
         }
     }
+    return null;
+}
+
+/**
+ * Detect explicit branch from a studio/location hint, falling back to selectedBranch.
+ */
+export function resolveBranchName(item, selectedBranch = 'Jakarta') {
+    const detected = detectExplicitBranch(item);
+    if (detected) return detected;
     const fallback = getBranch(selectedBranch);
     return fallback ? fallback.name : (BRANCHES[0]?.name || 'Jakarta');
 }
@@ -324,12 +343,69 @@ export function computeDurationMinutes(startTime, endTime) {
 }
 
 /**
- * Map ORCA organization ("ORCA" / "Reckitt") back to MCR group ("ORBIZ" / "RECKITT").
+ * Map ORCA organization ("ORCA" / "Reckitt") back to MCR group:
+ *  - Reckitt -> "RECKITT"
+ *  - Bandung ORCA -> "ORCA" (Bandung's native fids_data convention)
+ *  - Jakarta ORCA -> "ORBIZ" (Jakarta's native fids_data convention)
  */
-export function mapOrcaOrganizationToMcrGroup(organization) {
+export function mapOrcaOrganizationToMcrGroup(organization, branch = 'Jakarta') {
     const upper = String(organization || '').trim().toUpperCase();
     if (upper === 'RECKITT') return 'RECKITT';
+    const branchLower = String(branch || '').trim().toLowerCase();
+    if (branchLower === 'bandung' || branchLower === 'bdg') return 'ORCA';
     return 'ORBIZ';
+}
+
+/**
+ * Canonical comparison key for MCR group so Bandung's "ORCA" and Jakarta's "ORBIZ"
+ * are recognized as the same primary (non-Reckitt) group during merge/clear.
+ */
+function canonicalMcrGroupKey(group) {
+    const upper = String(group || '').trim().toUpperCase();
+    if (upper === 'RECKITT') return 'reckitt';
+    return 'primary';
+}
+
+/**
+ * Partition an array of ORCA schedules into branch buckets ("Jakarta" vs "Bandung")
+ * based on each row's explicit Location/Studio hint, falling back to `defaultBranch`.
+ * Prevents Bandung schedules from ever being synced to Jakarta MCR RTDB (and vice versa).
+ */
+export function groupOrcaItemsByMcrBranch(orcaArray, defaultBranch = 'Jakarta') {
+    const fallbackCfg = getBranch(defaultBranch);
+    const fallbackName = fallbackCfg ? fallbackCfg.name : (BRANCHES[0]?.name || 'Jakarta');
+    const bucketMap = new Map();
+
+    for (const item of Array.isArray(orcaArray) ? orcaArray : []) {
+        if (!item || typeof item !== 'object') continue;
+        const explicit = detectExplicitBranch(item);
+        const resolved = explicit || fallbackName;
+        if (!bucketMap.has(resolved)) {
+            bucketMap.set(resolved, {
+                branch: resolved,
+                items: [],
+                explicitCount: 0,
+                fallbackCount: 0,
+            });
+        }
+        const bucket = bucketMap.get(resolved);
+        bucket.items.push(item);
+        if (explicit) bucket.explicitCount++;
+        else bucket.fallbackCount++;
+    }
+
+    // Preserve deterministic order following BRANCHES config
+    const ordered = [];
+    for (const b of BRANCHES) {
+        if (bucketMap.has(b.name)) {
+            ordered.push(bucketMap.get(b.name));
+            bucketMap.delete(b.name);
+        }
+    }
+    for (const rest of bucketMap.values()) {
+        ordered.push(rest);
+    }
+    return ordered;
 }
 
 /**
@@ -373,7 +449,7 @@ export function mapOrcaItemToMcrItem(orcaItem, branch, organization, fallbackId)
     if (!date || !brand) return null;
 
     const resolvedOrg = organization || orcaItem.organization || 'ORCA';
-    const resolvedBranch = branch || orcaItem.branch || orcaItem.location || 'Jakarta';
+    const resolvedBranch = resolveBranchName(orcaItem, branch || 'Jakarta');
     const numericMcrId =
         orcaItem.mcrId !== undefined && orcaItem.mcrId !== null && /^\d+$/.test(String(orcaItem.mcrId))
             ? Number(orcaItem.mcrId)
@@ -382,7 +458,7 @@ export function mapOrcaItemToMcrItem(orcaItem, branch, organization, fallbackId)
     return {
         id: numericMcrId ?? fallbackId,
         date,
-        group: mapOrcaOrganizationToMcrGroup(resolvedOrg),
+        group: mapOrcaOrganizationToMcrGroup(resolvedOrg, resolvedBranch),
         brand,
         platform: normalizePlatformForMcr(orcaItem.platform),
         host: String(orcaItem.hostName || orcaItem.host || '-').trim() || '-',
@@ -401,7 +477,7 @@ export function mapOrcaItemToMcrItem(orcaItem, branch, organization, fallbackId)
 function buildMcrSlotKey(mcrItem) {
     return [
         normKey(mcrItem?.date),
-        normKey(mcrItem?.group || 'ORBIZ'),
+        canonicalMcrGroupKey(mcrItem?.group),
         normKey(mapOrcaStudioToMcr(mcrItem?.studio)),
         normKey(normalizeTimeHHMM(mcrItem?.time)),
         normKey(mcrItem?.brand),
@@ -411,7 +487,7 @@ function buildMcrSlotKey(mcrItem) {
 function isExactMcrMatch(existing, incoming) {
     return (
         normKey(existing?.date) === normKey(incoming?.date) &&
-        normKey(existing?.group || 'ORBIZ') === normKey(incoming?.group || 'ORBIZ') &&
+        canonicalMcrGroupKey(existing?.group) === canonicalMcrGroupKey(incoming?.group) &&
         normKey(mapOrcaStudioToMcr(existing?.studio)) === normKey(incoming?.studio) &&
         normKey(normalizeTimeHHMM(existing?.time)) === normKey(incoming?.time) &&
         Number(existing?.duration || 60) === Number(incoming?.duration || 60) &&
@@ -513,7 +589,7 @@ export function mergeOrcaSchedulesIntoMcr(existingMcrArray, orcaArray, branch, o
  * from an existing MCR fids_data array, preserving all native/manual MCR entries untouched.
  */
 export function removeOrcaSyncedFromMcr(existingMcrArray, branch, organization) {
-    const targetGroup = mapOrcaOrganizationToMcrGroup(organization);
+    const targetGroupKey = canonicalMcrGroupKey(mapOrcaOrganizationToMcrGroup(organization, branch));
     const targetBranchLower = String(branch || '').trim().toLowerCase();
     const list = Array.isArray(existingMcrArray) ? existingMcrArray : [];
 
@@ -522,7 +598,7 @@ export function removeOrcaSyncedFromMcr(existingMcrArray, branch, organization) 
 
     for (const item of list) {
         const isOrcaOriginated = item?.source === 'orca';
-        const sameGroup = String(item?.group || 'ORBIZ').toUpperCase() === targetGroup;
+        const sameGroup = canonicalMcrGroupKey(item?.group) === targetGroupKey;
         const itemLoc = String(item?.location || '').trim().toLowerCase();
         const sameBranch = !targetBranchLower || !itemLoc || itemLoc === targetBranchLower;
 

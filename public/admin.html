@@ -39,8 +39,8 @@
                 <a href="data-management.html" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1" title="Buka Management Data">
                     <i data-lucide="database" style="width: 14px;"></i> Management Data
                 </a>
-                <a href="mcr/" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1" title="Buka Live Departure Schedule & Upload MCR">
-                    <i data-lucide="tv" style="width: 14px;"></i> MCR
+                <a id="admin-nav-mcr-link" href="mcr/" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1" title="Buka Live Departure Schedule & Upload MCR">
+                    <i data-lucide="tv" style="width: 14px;"></i> <span id="admin-nav-mcr-label">MCR</span>
                 </a>
                 <span class="text-secondary small">Logged in as <strong class="text-white" id="nav-user">...</strong></span>
                 <button id="btn-logout" class="btn btn-outline-secondary btn-sm">Logout</button>
@@ -120,18 +120,19 @@
                     </div>
                     
                     <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
-                        <div class="d-flex flex-wrap align-items-center gap-3">
+                        <div class="d-flex flex-wrap align-items-center gap-2 gap-md-3">
                             <div class="form-check form-switch mb-0">
                                 <input class="form-check-input" type="checkbox" role="switch" id="orca-to-mcr-autosync" checked>
                                 <label class="form-check-label small text-light" for="orca-to-mcr-autosync">
                                     Auto-Sync ke MCR <span class="badge bg-success-subtle text-success border border-success-subtle ms-1">Safe Upsert</span>
                                 </label>
                             </div>
-                            <span id="orca-mcr-sync-status" class="small text-secondary">Siap — simpan jadwal di ORCA otomatis tersinkron ke MCR tanpa menghapus jadwal MCR lain.</span>
+                            <span id="orca-mcr-target-badge" class="badge bg-info-subtle text-info border border-info-subtle font-monospace" title="Database MCR tujuan sinkronisasi aktif">Target: MCR Jakarta (orbiz-ls-dash)</span>
+                            <span id="orca-mcr-sync-status" class="small text-secondary">Siap — simpan jadwal di ORCA otomatis tersinkron ke MCR cabang terkait tanpa menghapus jadwal MCR lain.</span>
                         </div>
                         <div class="d-flex flex-wrap justify-content-end gap-2">
-                            <button id="btn-sync-to-mcr" class="btn btn-outline-warning btn-sm d-none d-flex align-items-center gap-2" title="Sinkronkan tabel saat ini ke MCR (Live Departure Schedule) tanpa menghapus jadwal MCR lain">
-                                <i data-lucide="refresh-cw" class="icon-sm"></i> Sync ke MCR
+                            <button id="btn-sync-to-mcr" class="btn btn-outline-warning btn-sm d-none d-flex align-items-center gap-2" title="Sinkronkan tabel saat ini ke MCR (Live Departure Schedule) sesuai cabang Jakarta/Bandung tanpa menghapus jadwal MCR lain">
+                                <i data-lucide="refresh-cw" class="icon-sm"></i> <span id="btn-sync-to-mcr-label">Sync ke MCR</span>
                             </button>
                             <button id="btn-clear-schedule" class="btn btn-outline-danger btn-sm d-none d-flex align-items-center gap-2">
                                 <i data-lucide="trash" class="icon-sm"></i> Clear Database
@@ -210,7 +211,7 @@
             }
         })();
     </script>
-    <script type="module" src="assets/js/admin.js?v=8"></script>
+    <script type="module" src="assets/js/admin.js?v=9"></script>
     <script>
         document.getElementById('btn-logout').addEventListener('click', () => {
             sessionStorage.removeItem('orca_auth');

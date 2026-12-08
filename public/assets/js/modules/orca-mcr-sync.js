@@ -12,6 +12,7 @@ import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.8.
 import { getDatabase, ref, get, set, query, limitToLast } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import {
+    groupOrcaItemsByMcrBranch,
     mergeOrcaSchedulesIntoMcr,
     removeOrcaSyncedFromMcr,
 } from "./mcr-schedule-mapper.js";
@@ -52,6 +53,17 @@ export function normalizeMcrBranchName(branch) {
     const val = String(branch || '').trim().toLowerCase();
     if (val === 'bandung' || val === 'bdg') return 'Bandung';
     return 'Jakarta';
+}
+
+export function getMcrBranchMeta(branch = 'Jakarta') {
+    const branchName = normalizeMcrBranchName(branch);
+    const cfg = MCR_BRANCH_CONFIGS[branchName];
+    return {
+        branch: branchName,
+        code: branchName === 'Bandung' ? 'BDG' : 'JKT',
+        dbProjectId: cfg.firebaseConfig.projectId,
+        defaultGroup: cfg.defaultGroup,
+    };
 }
 
 function getMcrFirebaseClients(branch = 'Jakarta') {
@@ -126,48 +138,96 @@ export function setOrcaToMcrAutoSyncEnabled(enabled) {
 
 /**
  * Non-destructively sync ORCA schedules into the matching branch's MCR RTDB (`fids_data`):
- *  - Jakarta -> `orbiz-ls-dash`
- *  - Bandung -> `orbizls-bdg-system`
- * Preserves all existing MCR schedules and native group conventions.
+ *  - Jakarta -> `orbiz-ls-dash` (group `ORBIZ` / `RECKITT`)
+ *  - Bandung -> `orbizls-bdg-system` (group `ORCA` / `RECKITT`)
+ * Automatically routes each row by its explicit Location/Studio branch hint
+ * (`Jakarta`/`JKT` vs `Bandung`/`BDG`), falling back to `branch`, so Bandung schedules
+ * never pollute MCR Jakarta (and vice versa).
  */
 export async function syncOrcaSchedulesToMcr(orcaSchedules, branch, organization) {
-    const branchName = normalizeMcrBranchName(branch);
+    const fallbackBranch = normalizeMcrBranchName(branch);
+    const fallbackMeta = getMcrBranchMeta(fallbackBranch);
     if (!Array.isArray(orcaSchedules) || orcaSchedules.length === 0) {
-        return { branch: branchName, added: 0, updated: 0, unchanged: 0, skipped: 0, preservedExisting: 0 };
+        return {
+            branch: fallbackMeta.branch,
+            code: fallbackMeta.code,
+            dbProjectId: fallbackMeta.dbProjectId,
+            added: 0,
+            updated: 0,
+            unchanged: 0,
+            skipped: 0,
+            preservedExisting: 0,
+            branches: [],
+        };
     }
 
-    const { mcrRtdb, mcrAuth } = getMcrFirebaseClients(branchName);
-    await ensureMcrAuth(mcrAuth, branchName);
+    const buckets = groupOrcaItemsByMcrBranch(orcaSchedules, fallbackBranch);
+    const branchResults = [];
+    let totalAdded = 0;
+    let totalUpdated = 0;
+    let totalUnchanged = 0;
+    let totalSkipped = 0;
+    let totalPreserved = 0;
 
-    const existingMcr = await readExistingMcrSchedules(mcrRtdb);
-    // Preserve Bandung's native `group: "ORCA"` convention for non-Reckitt schedules
-    const normalizedExisting = branchName === 'Bandung'
-        ? existingMcr.map(item => ({
-            ...item,
-            group: String(item?.group || 'ORCA').toUpperCase() === 'RECKITT' ? 'RECKITT' : 'ORBIZ',
-        }))
-        : existingMcr;
+    for (const bucket of buckets) {
+        const targetBranch = normalizeMcrBranchName(bucket.branch);
+        const meta = getMcrBranchMeta(targetBranch);
+        const { mcrRtdb, mcrAuth } = getMcrFirebaseClients(targetBranch);
+        await ensureMcrAuth(mcrAuth, targetBranch);
 
-    const result = mergeOrcaSchedulesIntoMcr(normalizedExisting, orcaSchedules, branchName, organization);
+        const existingMcr = await readExistingMcrSchedules(mcrRtdb);
+        const result = mergeOrcaSchedulesIntoMcr(existingMcr, bucket.items, targetBranch, organization);
 
-    const finalMerged = branchName === 'Bandung'
-        ? result.merged.map(item => ({
-            ...item,
-            group: String(item?.group || '').toUpperCase() === 'RECKITT' ? 'RECKITT' : 'ORCA',
-        }))
-        : result.merged;
+        const finalMerged = targetBranch === 'Bandung'
+            ? result.merged.map(item => ({
+                ...item,
+                group: String(item?.group || '').toUpperCase() === 'RECKITT' ? 'RECKITT' : 'ORCA',
+            }))
+            : result.merged;
 
-    if (result.added > 0 || result.updated > 0) {
-        await set(ref(mcrRtdb, 'fids_data'), JSON.stringify(finalMerged));
+        if (result.added > 0 || result.updated > 0) {
+            await set(ref(mcrRtdb, 'fids_data'), JSON.stringify(finalMerged));
+        }
+
+        totalAdded += result.added;
+        totalUpdated += result.updated;
+        totalUnchanged += result.unchanged;
+        totalSkipped += result.skipped;
+        totalPreserved += result.preservedExisting;
+
+        branchResults.push({
+            branch: meta.branch,
+            code: meta.code,
+            dbProjectId: meta.dbProjectId,
+            total: bucket.items.length,
+            added: result.added,
+            updated: result.updated,
+            unchanged: result.unchanged,
+            skipped: result.skipped,
+            preservedExisting: result.preservedExisting,
+        });
     }
+
+    const primarySummaryBranch = branchResults.length === 1
+        ? branchResults[0].branch
+        : branchResults.map(r => r.branch).join(' & ');
+    const primarySummaryCode = branchResults.length === 1
+        ? branchResults[0].code
+        : branchResults.map(r => r.code).join('+');
+    const primarySummaryDb = branchResults.length === 1
+        ? branchResults[0].dbProjectId
+        : branchResults.map(r => r.dbProjectId).join(', ');
 
     return {
-        branch: branchName,
-        added: result.added,
-        updated: result.updated,
-        unchanged: result.unchanged,
-        skipped: result.skipped,
-        preservedExisting: result.preservedExisting,
+        branch: primarySummaryBranch,
+        code: primarySummaryCode,
+        dbProjectId: primarySummaryDb,
+        added: totalAdded,
+        updated: totalUpdated,
+        unchanged: totalUnchanged,
+        skipped: totalSkipped,
+        preservedExisting: totalPreserved,
+        branches: branchResults,
     };
 }
 
@@ -177,18 +237,12 @@ export async function syncOrcaSchedulesToMcr(orcaSchedules, branch, organization
  */
 export async function clearOrcaSyncedSchedulesFromMcr(branch, organization) {
     const branchName = normalizeMcrBranchName(branch);
+    const meta = getMcrBranchMeta(branchName);
     const { mcrRtdb, mcrAuth } = getMcrFirebaseClients(branchName);
     await ensureMcrAuth(mcrAuth, branchName);
 
     const existingMcr = await readExistingMcrSchedules(mcrRtdb);
-    const normalizedExisting = branchName === 'Bandung'
-        ? existingMcr.map(item => ({
-            ...item,
-            group: String(item?.group || 'ORCA').toUpperCase() === 'RECKITT' ? 'RECKITT' : 'ORBIZ',
-        }))
-        : existingMcr;
-
-    const { remaining, removed } = removeOrcaSyncedFromMcr(normalizedExisting, branchName, organization);
+    const { remaining, removed } = removeOrcaSyncedFromMcr(existingMcr, branchName, organization);
 
     if (removed > 0) {
         const finalRemaining = branchName === 'Bandung'
@@ -200,7 +254,12 @@ export async function clearOrcaSyncedSchedulesFromMcr(branch, organization) {
         await set(ref(mcrRtdb, 'fids_data'), JSON.stringify(finalRemaining));
     }
 
-    return { branch: branchName, removed };
+    return {
+        branch: meta.branch,
+        code: meta.code,
+        dbProjectId: meta.dbProjectId,
+        removed,
+    };
 }
 
 /**

@@ -47,6 +47,26 @@ const frameSchedule = document.getElementById('frame-schedule');
 const frameSheets = document.getElementById('frame-sheets');
 const restrictedBox = document.getElementById('sheets-restricted');
 const standaloneLink = document.getElementById('dm-open-standalone');
+const dmNavMcrLink = document.getElementById('dm-nav-mcr-link');
+const dmNavMcrLabel = document.getElementById('dm-nav-mcr-label');
+const dmMcrOcrLink = document.getElementById('dm-mcr-ocr-link');
+const dmMcrOcrLabel = document.getElementById('dm-mcr-ocr-label');
+
+function resolveActiveBranch() {
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('branch') || (() => {
+        try { return localStorage.getItem('orbiz_mcr_branch') || ''; } catch { return ''; }
+    })();
+    return String(raw).trim().toLowerCase() === 'bandung' ? 'Bandung' : 'Jakarta';
+}
+
+const activeBranch = resolveActiveBranch();
+const activeBranchCode = activeBranch === 'Bandung' ? 'BDG' : 'JKT';
+const mcrBranchHref = `mcr/?branch=${encodeURIComponent(activeBranch)}`;
+if (dmNavMcrLink) dmNavMcrLink.href = mcrBranchHref;
+if (dmNavMcrLabel) dmNavMcrLabel.textContent = `MCR ${activeBranchCode}`;
+if (dmMcrOcrLink) dmMcrOcrLink.href = mcrBranchHref;
+if (dmMcrOcrLabel) dmMcrOcrLabel.textContent = `MCR ${activeBranchCode} OCR`;
 
 let scheduleLoaded = false;
 let sheetsLoaded = false;
@@ -68,7 +88,7 @@ function activateTab(tab, updateUrl = true) {
 
     if (isSchedule) {
         if (!scheduleLoaded && frameSchedule) {
-            frameSchedule.src = 'admin.html?embed=upload';
+            frameSchedule.src = `admin.html?embed=upload&branch=${encodeURIComponent(activeBranch)}`;
             scheduleLoaded = true;
         }
         frameSchedule?.classList.remove('d-none');
@@ -77,7 +97,7 @@ function activateTab(tab, updateUrl = true) {
             restrictedBox.classList.add('d-none');
             restrictedBox.classList.remove('d-flex');
         }
-        if (standaloneLink) standaloneLink.href = 'admin.html#upload';
+        if (standaloneLink) standaloneLink.href = `admin.html?branch=${encodeURIComponent(activeBranch)}#upload`;
     } else {
         frameSchedule?.classList.add('d-none');
         if (canAccessSheets) {

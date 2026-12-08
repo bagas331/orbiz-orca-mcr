@@ -236,8 +236,9 @@
                     <div class="bg-indigo-950/60 p-3.5 rounded-lg border border-indigo-500/60 mb-4">
                         <div class="flex flex-wrap items-center justify-between gap-3">
                             <div>
-                                <div class="flex items-center gap-2">
+                                <div class="flex flex-wrap items-center gap-2">
                                     <span class="text-xs font-bold uppercase tracking-wider text-indigo-300"><i class="fa-solid fa-arrows-rotate mr-1"></i> ORCA Master Control Sync</span>
+                                    <span id="mcr-source-db-pill" class="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-500/60">MCR Jakarta • orbiz-ls-dash</span>
                                     <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-900/80 text-emerald-300 border border-emerald-600/50">Safe Upsert</span>
                                 </div>
                                 <p id="orca-sync-status" class="text-[11px] text-slate-300 mt-1">Siap — upload/edit di MCR otomatis tersinkron ke ORCA tanpa menghapus data ORCA yang sudah ada.</p>
@@ -357,12 +358,29 @@
     <script>
         // `db` & `window.MCR_BRANCH` initialized by assets/js/firebase-auth.js (Jakarta or Bandung)
         const ACTIVE_MCR_BRANCH = window.MCR_BRANCH || 'Jakarta';
+        const PRIMARY_MCR_GROUP = ACTIVE_MCR_BRANCH === 'Bandung' ? 'ORCA' : 'ORBIZ';
+        const ACTIVE_MCR_DB_ID = ACTIVE_MCR_BRANCH === 'Bandung' ? 'orbizls-bdg-system' : 'orbiz-ls-dash';
         const _fidsBranchSel = document.getElementById('fids-branch-select');
         const _adminBranchSel = document.getElementById('admin-fids-branch-select');
         const _adminBranchPill = document.getElementById('admin-branch-pill');
+        const _mcrSourceDbPill = document.getElementById('mcr-source-db-pill');
         if (_fidsBranchSel) _fidsBranchSel.value = ACTIVE_MCR_BRANCH;
         if (_adminBranchSel) _adminBranchSel.value = ACTIVE_MCR_BRANCH;
-        if (_adminBranchPill) _adminBranchPill.innerText = ACTIVE_MCR_BRANCH.toUpperCase();
+        if (_adminBranchPill) _adminBranchPill.innerText = `${ACTIVE_MCR_BRANCH.toUpperCase()} • ${ACTIVE_MCR_DB_ID}`;
+        if (_mcrSourceDbPill) _mcrSourceDbPill.innerText = `MCR ${ACTIVE_MCR_BRANCH} • ${ACTIVE_MCR_DB_ID}`;
+
+        // Preserve Bandung's native `group: "ORCA"` convention across all Admin Panel selectors
+        if (ACTIVE_MCR_BRANCH === 'Bandung') {
+            ['input-group', 'import-group', 'targetGroup'].forEach((selId) => {
+                const sel = document.getElementById(selId);
+                if (!sel) return;
+                const primaryOpt = Array.from(sel.options).find((o) => o.value === 'ORBIZ');
+                if (primaryOpt) {
+                    primaryOpt.value = 'ORCA';
+                    primaryOpt.textContent = 'ORCA BDG';
+                }
+            });
+        }
 
         function isReckittGroup(group) {
             return String(group || '').trim().toUpperCase() === 'RECKITT';
@@ -458,7 +476,7 @@
         }
 
         function loadData() {
-            db.ref('fids_data').on('value', (snapshot) => { const data = snapshot.val(); if (data) { schedules = JSON.parse(data).map(s => ({ ...s, date: s.date || getViewDateStr(), group: s.group || "ORBIZ" })); } else { schedules = []; } renderDashboard(); if(document.getElementById('admin-overlay').style.display === 'block') renderAdminLists(); });
+            db.ref('fids_data').on('value', (snapshot) => { const data = snapshot.val(); if (data) { schedules = JSON.parse(data).map(s => ({ ...s, date: s.date || getViewDateStr(), group: s.group || PRIMARY_MCR_GROUP })); } else { schedules = []; } renderDashboard(); if(document.getElementById('admin-overlay').style.display === 'block') renderAdminLists(); });
             db.ref('fids_config').on('value', (snapshot) => { 
                 const conf = snapshot.val(); 
                 if (conf) { 
@@ -590,7 +608,7 @@
         function editSchedule(id) {
             const item = schedules.find(s => s.id === id);
             if(item) {
-                document.getElementById('edit-id').value = item.id; document.getElementById('input-date').value = item.date; document.getElementById('input-group').value = item.group; 
+                document.getElementById('edit-id').value = item.id; document.getElementById('input-date').value = item.date; document.getElementById('input-group').value = isReckittGroup(item.group) ? 'RECKITT' : PRIMARY_MCR_GROUP; 
                 document.getElementById('input-brand').value = item.brand; 
                 
                 renderCustomPlatformsUI(); const platSelect = document.getElementById('input-platform');
@@ -615,8 +633,9 @@
         }
         function resetForm() { form.reset(); document.getElementById('edit-id').value = ''; document.getElementById('form-title').innerText = "Add Schedule"; document.getElementById('btn-save').innerText = "Save Data"; document.getElementById('btn-cancel').classList.add('hidden'); }
         function resetDataByGroup(group) {
-            if(confirm(`Hapus SEMUA jadwal ${group}?`)) {
-                schedules = schedules.filter(s => s.group !== group);
+            const label = group === 'RECKITT' ? 'RECKITT' : PRIMARY_MCR_GROUP;
+            if(confirm(`Hapus SEMUA jadwal ${label} (${ACTIVE_MCR_BRANCH})?`)) {
+                schedules = schedules.filter(s => !matchesDashboardTab(s.group, group));
                 db.ref('fids_data').set(JSON.stringify(schedules)).then(() => {
                     triggerOrcaClearGroup(group);
                 });
@@ -835,6 +854,12 @@
                 branchSel.value = ACTIVE_MCR_BRANCH;
             }
             if (autoChk) autoChk.checked = settings.autoSync;
+            setOrcaSyncStatus(
+                settings.autoSync
+                    ? `Siap — MCR ${ACTIVE_MCR_BRANCH} (${ACTIVE_MCR_DB_ID}) tersinkron otomatis ke ORCA [${settings.branch}].`
+                    : `Auto-Sync nonaktif — perubahan hanya disimpan ke MCR ${ACTIVE_MCR_BRANCH} (${ACTIVE_MCR_DB_ID}).`,
+                settings.autoSync ? 'info' : 'warn'
+            );
         }
 
         function onOrcaSyncConfigChange() {

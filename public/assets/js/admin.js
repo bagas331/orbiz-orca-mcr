@@ -11,9 +11,15 @@ import { BRANCHES, getBranch, populateBranchSelect, populateOrgSelect, applyBran
 import {
     getOrcaToMcrAutoSyncEnabled,
     setOrcaToMcrAutoSyncEnabled,
+    getMcrBranchMeta,
+    normalizeMcrBranchName,
     syncOrcaSchedulesToMcr,
     clearOrcaSyncedSchedulesFromMcr,
 } from "./modules/orca-mcr-sync.js";
+import {
+    detectExplicitBranch,
+    groupOrcaItemsByMcrBranch,
+} from "./modules/mcr-schedule-mapper.js";
 
 // Check Auth
 const authData = JSON.parse(sessionStorage.getItem('orca_auth'));
@@ -27,10 +33,138 @@ const tbody = document.getElementById('schedule-body');
 const btnSave = document.getElementById('btn-save-schedule');
 const btnClear = document.getElementById('btn-clear-schedule');
 const btnSyncToMcr = document.getElementById('btn-sync-to-mcr');
+const btnSyncToMcrLabel = document.getElementById('btn-sync-to-mcr-label');
 const chkMcrAutoSync = document.getElementById('orca-to-mcr-autosync');
+const mcrTargetBadgeEl = document.getElementById('orca-mcr-target-badge');
 const mcrSyncStatusEl = document.getElementById('orca-mcr-sync-status');
+const adminNavMcrLink = document.getElementById('admin-nav-mcr-link');
+const adminNavMcrLabel = document.getElementById('admin-nav-mcr-label');
 const adminBranch = document.getElementById('admin-branch');
 const adminOrganization = document.getElementById('admin-organization');
+
+function resolveInitialBranch() {
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = params.get('branch');
+    if (fromQuery) {
+        const normalized = normalizeMcrBranchName(fromQuery);
+        if (BRANCHES.some(b => b.name === normalized)) return normalized;
+    }
+    try {
+        const fromPortal = localStorage.getItem('orbiz_mcr_branch');
+        if (fromPortal) {
+            const normalized = normalizeMcrBranchName(fromPortal);
+            if (BRANCHES.some(b => b.name === normalized)) return normalized;
+        }
+    } catch {}
+    return BRANCHES[0]?.name || 'Jakarta';
+}
+
+function getMcrRoutingPlan() {
+    const selectedBranch = normalizeMcrBranchName(adminBranch?.value || 'Jakarta');
+    const selectedMeta = getMcrBranchMeta(selectedBranch);
+    if (!Array.isArray(scheduleData) || scheduleData.length === 0) {
+        return {
+            selectedMeta,
+            buckets: [{
+                branch: selectedMeta.branch,
+                code: selectedMeta.code,
+                dbProjectId: selectedMeta.dbProjectId,
+                count: 0,
+                explicitCount: 0,
+                fallbackCount: 0,
+            }],
+            isMixed: false,
+            hasOtherBranchOnly: false,
+        };
+    }
+
+    const rawBuckets = groupOrcaItemsByMcrBranch(scheduleData, selectedBranch);
+    const buckets = rawBuckets.map(b => {
+        const meta = getMcrBranchMeta(b.branch);
+        return {
+            branch: meta.branch,
+            code: meta.code,
+            dbProjectId: meta.dbProjectId,
+            count: b.items.length,
+            explicitCount: b.explicitCount,
+            fallbackCount: b.fallbackCount,
+        };
+    });
+
+    const isMixed = buckets.length > 1;
+    const hasOtherBranchOnly = buckets.length === 1 && buckets[0].branch !== selectedMeta.branch;
+
+    return { selectedMeta, buckets, isMixed, hasOtherBranchOnly };
+}
+
+function formatMcrSyncSummary(mcrRes) {
+    if (Array.isArray(mcrRes?.branches) && mcrRes.branches.length > 1) {
+        return mcrRes.branches
+            .map(b => `MCR ${b.branch} (${b.dbProjectId}): +${b.added} baru, ${b.updated} update, ${b.unchanged} sama`)
+            .join(' | ');
+    }
+    const targetBranch = mcrRes?.branch || normalizeMcrBranchName(adminBranch?.value || 'Jakarta');
+    const dbId = mcrRes?.dbProjectId || getMcrBranchMeta(targetBranch).dbProjectId;
+    return `MCR ${targetBranch} (${dbId}) selesai: +${mcrRes.added} baru, ${mcrRes.updated} update, ${mcrRes.unchanged} sama (jadwal MCR lain tetap aman).`;
+}
+
+function updateMcrTargetUI(resetStatusMessage = false) {
+    const plan = getMcrRoutingPlan();
+    const { selectedMeta, buckets, isMixed, hasOtherBranchOnly } = plan;
+
+    if (adminNavMcrLink) {
+        adminNavMcrLink.href = `mcr/?branch=${encodeURIComponent(selectedMeta.branch)}`;
+        adminNavMcrLink.title = `Buka MCR ${selectedMeta.branch} (${selectedMeta.dbProjectId})`;
+    }
+    if (adminNavMcrLabel) {
+        adminNavMcrLabel.textContent = `MCR ${selectedMeta.code}`;
+    }
+
+    if (mcrTargetBadgeEl) {
+        if (isMixed) {
+            const parts = buckets.map(b => `${b.branch}: ${b.count}`).join(' + ');
+            mcrTargetBadgeEl.className = 'badge bg-warning-subtle text-warning border border-warning-subtle font-monospace';
+            mcrTargetBadgeEl.textContent = `Auto-Split MCR: ${parts}`;
+            mcrTargetBadgeEl.title = buckets.map(b => `MCR ${b.branch} (${b.dbProjectId}): ${b.count} baris`).join(' | ');
+        } else {
+            const target = buckets[0] || selectedMeta;
+            mcrTargetBadgeEl.className = target.branch === 'Bandung'
+                ? 'badge bg-primary-subtle text-primary border border-primary-subtle font-monospace'
+                : 'badge bg-info-subtle text-info border border-info-subtle font-monospace';
+            mcrTargetBadgeEl.textContent = `Target: MCR ${target.branch} (${target.dbProjectId})`;
+            mcrTargetBadgeEl.title = `Sinkronisasi akan diarahkan ke database MCR ${target.branch} (${target.dbProjectId})`;
+        }
+    }
+
+    if (btnSyncToMcrLabel) {
+        if (isMixed) {
+            btnSyncToMcrLabel.textContent = `Sync ke MCR (${buckets.map(b => b.code).join(' & ')})`;
+        } else {
+            const target = buckets[0] || selectedMeta;
+            btnSyncToMcrLabel.textContent = `Sync ke MCR ${target.branch}`;
+        }
+    }
+
+    if (resetStatusMessage) {
+        if (!getOrcaToMcrAutoSyncEnabled()) {
+            setMcrSyncStatus(`Auto-Sync ke MCR ${selectedMeta.branch} nonaktif — perubahan hanya disimpan ke ORCA.`, 'warning');
+        } else if (isMixed) {
+            const desc = buckets.map(b => `${b.branch} (${b.dbProjectId}): ${b.count} jadwal`).join(', ');
+            setMcrSyncStatus(`Terdeteksi jadwal lintas cabang — Sync ke MCR otomatis memisahkan ke ${desc}.`, 'warning');
+        } else if (hasOtherBranchOnly) {
+            const target = buckets[0];
+            setMcrSyncStatus(
+                `Baris tabel terdeteksi cabang ${target.branch} — Sync ke MCR otomatis diarahkan ke MCR ${target.branch} (${target.dbProjectId}).`,
+                'warning'
+            );
+        } else {
+            setMcrSyncStatus(
+                `Siap — sinkronisasi diarahkan ke MCR ${selectedMeta.branch} (${selectedMeta.dbProjectId}) tanpa menghapus jadwal MCR lain.`,
+                'secondary'
+            );
+        }
+    }
+}
 
 function setMcrSyncStatus(message, tone = 'secondary') {
     if (!mcrSyncStatusEl) return;
@@ -48,18 +182,14 @@ function setMcrSyncStatus(message, tone = 'secondary') {
 if (chkMcrAutoSync) {
     chkMcrAutoSync.checked = getOrcaToMcrAutoSyncEnabled();
     chkMcrAutoSync.addEventListener('change', () => {
-        const enabled = setOrcaToMcrAutoSyncEnabled(chkMcrAutoSync.checked);
-        setMcrSyncStatus(
-            enabled
-                ? 'Auto-Sync ke MCR aktif (non-destruktif).'
-                : 'Auto-Sync ke MCR nonaktif — perubahan hanya disimpan ke ORCA.',
-            enabled ? 'secondary' : 'warning'
-        );
+        setOrcaToMcrAutoSyncEnabled(chkMcrAutoSync.checked);
+        updateMcrTargetUI(true);
     });
 }
 
 // Populate branch & org dropdowns from config
-populateBranchSelect(adminBranch);
+const initialAdminBranch = resolveInitialBranch();
+populateBranchSelect(adminBranch, { selectedValue: initialAdminBranch });
 populateOrgSelect(adminOrganization);
 const ccBranchEl = document.getElementById('cc-branch');
 if (ccBranchEl) populateBranchSelect(ccBranchEl);
@@ -72,9 +202,12 @@ async function loadSchedule() {
     try {
         const branch = adminBranch.value;
         const organization = adminOrganization.value;
+        try { localStorage.setItem('orbiz_mcr_branch', normalizeMcrBranchName(branch)); } catch {}
+        updateMcrTargetUI(true);
         scheduleData = await getSchedule(branch, organization);
         sortScheduleData();
         renderTable();
+        updateMcrTargetUI(true);
         if (scheduleData.length > 0) {
             btnSave.classList.remove('d-none');
             btnClear.classList.remove('d-none');
@@ -151,8 +284,30 @@ fileInput.addEventListener('change', async (e) => {
         };
     });
 
+    // Detect if uploaded Excel explicitly belongs to the other branch (Jakarta vs Bandung)
+    const explicitCounts = { Jakarta: 0, Bandung: 0 };
+    for (const row of scheduleData) {
+        const detected = detectExplicitBranch(row);
+        if (detected && explicitCounts[detected] !== undefined) {
+            explicitCounts[detected]++;
+        }
+    }
+    const currentSelected = normalizeMcrBranchName(adminBranch.value);
+    const otherBranch = currentSelected === 'Bandung' ? 'Jakarta' : 'Bandung';
+    if (explicitCounts[otherBranch] > 0 && explicitCounts[currentSelected] === 0) {
+        const otherMeta = getMcrBranchMeta(otherBranch);
+        const shouldSwitch = confirm(
+            `File Excel terdeteksi berisi ${explicitCounts[otherBranch]} jadwal cabang ${otherBranch}, sedangkan Target Branch saat ini "${currentSelected}".\n\nPindahkan Target Branch ke "${otherBranch}" agar tersimpan di ORCA ${otherBranch} & tersinkron ke MCR ${otherBranch} (${otherMeta.dbProjectId})?`
+        );
+        if (shouldSwitch) {
+            adminBranch.value = otherBranch;
+            try { localStorage.setItem('orbiz_mcr_branch', otherBranch); } catch {}
+        }
+    }
+
     sortScheduleData();
     renderTable();
+    updateMcrTargetUI(true);
     btnSave.classList.remove('d-none');
     btnClear.classList.remove('d-none');
     if (btnSyncToMcr) btnSyncToMcr.classList.remove('d-none');
@@ -212,6 +367,9 @@ function attachInputListeners() {
             const idx = e.target.getAttribute('data-idx');
             const field = e.target.getAttribute('data-field');
             scheduleData[idx][field] = e.target.value;
+            if (field === 'studio' || field === 'location') {
+                updateMcrTargetUI(true);
+            }
         });
     });
 }
@@ -219,6 +377,7 @@ function attachInputListeners() {
 window.deleteRow = function(index) {
     scheduleData.splice(index, 1);
     renderTable();
+    updateMcrTargetUI(false);
 };
 
 const btnAddSchedule = document.getElementById('btn-add-schedule');
@@ -230,11 +389,12 @@ if (btnAddSchedule) {
             hostName: '',
             brand: '',
             platform: '',
-            location: '',
+            location: adminBranch.value || '',
             startTime: '',
             endTime: ''
         });
         renderTable();
+        updateMcrTargetUI(false);
         
         // Show save buttons if they were hidden
         btnSave.classList.remove('d-none');
@@ -269,22 +429,24 @@ btnSave.addEventListener('click', async () => {
 
         // Optional bidirectional safe upsert to matching branch MCR RTDB (`fids_data`)
         if (getOrcaToMcrAutoSyncEnabled()) {
-            setMcrSyncStatus(`Menyinkronkan ${scheduleData.length} jadwal ke MCR ${branch}...`, 'secondary');
+            const plan = getMcrRoutingPlan();
+            const targetDesc = plan.buckets
+                .map(b => `MCR ${b.branch} (${b.dbProjectId})`)
+                .join(' & ');
+            setMcrSyncStatus(`Menyinkronkan ${scheduleData.length} jadwal ke ${targetDesc}...`, 'secondary');
             try {
                 const mcrRes = await syncOrcaSchedulesToMcr(scheduleData, branch, organization);
-                setMcrSyncStatus(
-                    `MCR ${branch} Sync selesai: +${mcrRes.added} baru, ${mcrRes.updated} update, ${mcrRes.unchanged} sama (jadwal MCR lain tetap aman).`,
-                    'success'
-                );
+                setMcrSyncStatus(formatMcrSyncSummary(mcrRes), 'success');
             } catch (mcrErr) {
                 console.error('[ORCA->MCR Sync Error]', mcrErr);
                 setMcrSyncStatus(
-                    `Tersimpan di ORCA, namun sync ke MCR ${branch} gagal: ${mcrErr?.message || mcrErr}`,
+                    `Tersimpan di ORCA, namun sync ke ${targetDesc} gagal: ${mcrErr?.message || mcrErr}`,
                     'danger'
                 );
             }
         } else {
-            setMcrSyncStatus('Tersimpan di ORCA (Auto-Sync ke MCR nonaktif).', 'warning');
+            const meta = getMcrBranchMeta(branch);
+            setMcrSyncStatus(`Tersimpan di ORCA (Auto-Sync ke MCR ${meta.branch} nonaktif).`, 'warning');
         }
 
         btnSave.innerHTML = `<i data-lucide="check"></i> Saved ${branch} (${organization}) to Cloud!`;
@@ -315,7 +477,7 @@ btnClear.addEventListener('click', async () => {
                 try {
                     const clr = await clearOrcaSyncedSchedulesFromMcr(branch, organization);
                     setMcrSyncStatus(
-                        `${clr.removed} jadwal hasil sync ORCA dibersihkan di MCR (jadwal manual MCR tetap utuh).`,
+                        `${clr.removed} jadwal hasil sync ORCA dibersihkan di MCR ${clr.branch} (${clr.dbProjectId}) — jadwal manual MCR tetap utuh.`,
                         'success'
                     );
                 } catch (mcrErr) {
@@ -324,6 +486,7 @@ btnClear.addEventListener('click', async () => {
             }
             scheduleData = [];
             renderTable();
+            updateMcrTargetUI(false);
             btnSave.classList.add('d-none');
             btnClear.classList.add('d-none');
             if (btnSyncToMcr) btnSyncToMcr.classList.add('d-none');
@@ -333,7 +496,7 @@ btnClear.addEventListener('click', async () => {
     }
 });
 
-// Manual Sync to MCR (non-destructive)
+// Manual Sync to MCR (non-destructive, branch-aware Jakarta vs Bandung)
 if (btnSyncToMcr) {
     btnSyncToMcr.addEventListener('click', async () => {
         if (!Array.isArray(scheduleData) || scheduleData.length === 0) {
@@ -341,22 +504,27 @@ if (btnSyncToMcr) {
         }
         const branch = adminBranch.value;
         const organization = adminOrganization.value;
+        const plan = getMcrRoutingPlan();
+        const targetLines = plan.buckets
+            .map(b => `• MCR ${b.branch} (${b.dbProjectId}): ${b.count} jadwal`)
+            .join('\n');
+        const targetSummary = plan.buckets
+            .map(b => `MCR ${b.branch} (${b.dbProjectId})`)
+            .join(' & ');
+
         const ok = confirm(
-            `Sinkronkan ${scheduleData.length} jadwal (${branch} / ${organization}) ke MCR Live Departure Schedule?\n\nMode aman (upsert): hanya menambah/memperbarui slot yang cocok tanpa menghapus jadwal MCR lain.`
+            `Sinkronkan ${scheduleData.length} jadwal (${organization}) ke MCR Live Departure Schedule?\n\nTujuan database MCR:\n${targetLines}\n\nMode aman (upsert): hanya menambah/memperbarui slot yang cocok tanpa menghapus jadwal MCR lain.`
         );
         if (!ok) return;
 
         btnSyncToMcr.disabled = true;
-        setMcrSyncStatus(`Menyinkronkan ${scheduleData.length} jadwal ke MCR ${branch}...`, 'secondary');
+        setMcrSyncStatus(`Menyinkronkan ${scheduleData.length} jadwal ke ${targetSummary}...`, 'secondary');
         try {
             const res = await syncOrcaSchedulesToMcr(scheduleData, branch, organization);
-            setMcrSyncStatus(
-                `Sync Manual ke MCR ${branch} selesai: +${res.added} baru, ${res.updated} update, ${res.unchanged} sama.`,
-                'success'
-            );
+            setMcrSyncStatus(`Sync Manual — ${formatMcrSyncSummary(res)}`, 'success');
         } catch (err) {
             console.error('[ORCA->MCR Manual Sync Error]', err);
-            setMcrSyncStatus(`Gagal sync ke MCR ${branch}: ${err?.message || err}`, 'danger');
+            setMcrSyncStatus(`Gagal sync ke ${targetSummary}: ${err?.message || err}`, 'danger');
         } finally {
             btnSyncToMcr.disabled = false;
         }
