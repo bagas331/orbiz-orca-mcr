@@ -422,3 +422,30 @@ test('Bandung log formats parse accurately and isolate context from Jakarta Stud
     assert.equal(jkt.brand, 'BRAND JKT');
     assert.equal(jkt.mcrLogCount, 1);
 });
+
+test('Mirror platform subset matches ORCA Shopee,Tiktok while strictly rejecting Shopee vs Tiktok mismatch', () => {
+    const reg = [
+        { id: 'Studio 12', fidsId: 'STD-12', group: 'ORCA', name: '12', branch: 'Bandung', location: 'Bandung' },
+        { id: 'Studio 21', fidsId: 'STD-21', group: 'ORCA', name: '21', branch: 'Bandung', location: 'Bandung' },
+    ];
+    const logs = [
+        // Mirror subset: MCR liveId has TT (Tiktok) while ORCA is Shopee, Tiktok -> MUST match (mirror_platform)
+        { id: '-M1', branch: 'Bandung', location: 'Bandung', brand: 'ASTRA OTOSHOP', date: '07/12/26', host: 'JO', liveId: '71226_2123_TTAST', msg: '[71226_2123_TTAST] ASTRA OTOSHOP Studio 12 [MIC SILENCE] Restored. Total Silence: 18 Secs.', time: '21:15:00', timestamp: 1796652900000 },
+        // Conflicting single platform: MCR is Shopee while ORCA is Tiktok -> MUST NOT match!
+        { id: '-M2', branch: 'Bandung', location: 'Bandung', brand: 'KISPRAY', date: '07/12/26', host: 'BILA', liveId: '71226_2123_SPKIS', msg: '[71226_2123_SPKIS] KISPRAY Studio 21 [MIC SILENCE] Restored. Total Silence: 15 Secs.', time: '21:20:00', timestamp: 1796653200000 },
+    ];
+    const orca = [
+        { id: 'orca_mirror_1', branch: 'Bandung', organization: 'ORCA', dateDay: '2026-12-07', lsTime: '21:00 - 23:00', studio_id: 'Studio 12 BDG', brand: 'ASTRA OTOSHOP', platform: 'Shopee, Tiktok', host_name: 'JO', total_duration_seconds: 7200, facing_camera_seconds: 6000, speaking_seconds: 5000 },
+        { id: 'orca_single_1', branch: 'Bandung', organization: 'ORCA', dateDay: '2026-12-07', lsTime: '21:00 - 23:00', studio_id: 'Studio 21 BDG', brand: 'KISPRAY', platform: 'Tiktok', host_name: 'BILA', total_duration_seconds: 7200, facing_camera_seconds: 6000, speaking_seconds: 5000 },
+    ];
+
+    const res = syncOrcaAndMcrData(orca, logs, [], reg, { allowFlexibleTime: true });
+    const astra = res.unifiedLiveSessions.find(s => s.brand === 'ASTRA OTOSHOP');
+    assert.equal(astra.syncMatchType, 'mirror_platform');
+    assert.equal(astra.mcrMicSilenceSeconds, 18);
+
+    const kisprayOrca = res.unifiedLiveSessions.find(s => s.brand === 'KISPRAY' && s.hasAiData);
+    assert.equal(kisprayOrca.syncMatchType, 'orca_only');
+    const kisprayMcr = res.unifiedLiveSessions.find(s => s.brand === 'KISPRAY' && !s.hasAiData);
+    assert.equal(kisprayMcr.syncMatchType, 'mcr_only');
+});

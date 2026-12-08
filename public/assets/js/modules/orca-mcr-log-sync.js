@@ -456,10 +456,32 @@ export function buildSevenKeyTuple(record) {
         sevenKey: hasCore && time && platform
             ? `${brand}|${location}|${studio}|${host}|${date}|${time}|${platform}`
             : '',
+        sixKeyWithTime: hasCore && time
+            ? `${brand}|${location}|${studio}|${host}|${date}|${time}`
+            : '',
         sixKey: hasCore && platform
             ? `${brand}|${location}|${studio}|${host}|${date}|${platform}`
             : '',
+        fiveKeyDateCore: hasCore
+            ? `${brand}|${location}|${studio}|${host}|${date}`
+            : '',
     };
+}
+
+/**
+ * Checks whether MCR platform is compatible with ORCA platform via Mirror/subset rules:
+ * - Mirror ("shopee, tiktok") matches single-platform subset ("shopee" or "tiktok")
+ * - Missing MCR platform ("") is allowed when the other 6 keys uniquely identify 1 session
+ * - Never matches "shopee" against "tiktok" (strict single-platform isolation)
+ */
+export function isPlatformMirrorCompatible(mcrPlatKey, orcaPlatKey) {
+    const m = String(mcrPlatKey || '').trim().toLowerCase();
+    const o = String(orcaPlatKey || '').trim().toLowerCase();
+    if (m && o && m === o) return true;
+    if (!m && Boolean(o)) return true; // Missing platform on MCR (old rotated fids_data)
+    if (o === 'shopee, tiktok' && (m === 'shopee' || m === 'tiktok')) return true;
+    if (m === 'shopee, tiktok' && (o === 'shopee' || o === 'tiktok')) return true;
+    return false;
 }
 
 /**
@@ -595,17 +617,27 @@ export function syncOrcaAndMcrData(orcaRawLogs = [], mcrRawLogs = [], fidsSchedu
     const excludedNonLiveMcrCount = allEnrichedMcr.length - liveMcrLogs.length;
 
     const orcaBySevenKey = new Map();
+    const orcaBySixKeyWithTime = new Map();
     const orcaBySixKey = new Map();
+    const orcaByFiveKeyDateCore = new Map();
 
     for (const sess of orcaSessions) {
         const tuple = buildSevenKeyTuple(sess);
         if (tuple.sevenKey) {
             if (!orcaBySevenKey.has(tuple.sevenKey)) orcaBySevenKey.set(tuple.sevenKey, []);
-            orcaBySevenKey.get(tuple.sevenKey).push(sess);
+            orcaBySevenKey.get(tuple.sevenKey).push({ sess, tuple });
+        }
+        if (tuple.sixKeyWithTime) {
+            if (!orcaBySixKeyWithTime.has(tuple.sixKeyWithTime)) orcaBySixKeyWithTime.set(tuple.sixKeyWithTime, []);
+            orcaBySixKeyWithTime.get(tuple.sixKeyWithTime).push({ sess, tuple });
         }
         if (tuple.sixKey) {
             if (!orcaBySixKey.has(tuple.sixKey)) orcaBySixKey.set(tuple.sixKey, []);
-            orcaBySixKey.get(tuple.sixKey).push(sess);
+            orcaBySixKey.get(tuple.sixKey).push({ sess, tuple });
+        }
+        if (tuple.fiveKeyDateCore) {
+            if (!orcaByFiveKeyDateCore.has(tuple.fiveKeyDateCore)) orcaByFiveKeyDateCore.set(tuple.fiveKeyDateCore, []);
+            orcaByFiveKeyDateCore.get(tuple.fiveKeyDateCore).push({ sess, tuple });
         }
     }
 
@@ -619,13 +651,34 @@ export function syncOrcaAndMcrData(orcaRawLogs = [], mcrRawLogs = [], fidsSchedu
         let matchType = 'mcr_only';
 
         if (tuple.sevenKey && orcaBySevenKey.has(tuple.sevenKey)) {
-            matchedOrca = orcaBySevenKey.get(tuple.sevenKey)[0];
+            matchedOrca = orcaBySevenKey.get(tuple.sevenKey)[0].sess;
             matchType = 'exact_7key';
-        } else if (allowFlexibleTime && tuple.sixKey && orcaBySixKey.has(tuple.sixKey)) {
-            const candidates = orcaBySixKey.get(tuple.sixKey);
-            if (candidates.length === 1) {
-                matchedOrca = candidates[0];
-                matchType = 'flexible_6key';
+        } else if (tuple.sixKeyWithTime && orcaBySixKeyWithTime.has(tuple.sixKeyWithTime)) {
+            // Exact 6 keys (Brand, Location, Studio, Host, Tanggal, Jam) + Mirror/subset Platform
+            const compatible = orcaBySixKeyWithTime
+                .get(tuple.sixKeyWithTime)
+                .filter((c) => isPlatformMirrorCompatible(tuple.platform, c.tuple.platform));
+            if (compatible.length === 1) {
+                matchedOrca = compatible[0].sess;
+                matchType = 'mirror_platform';
+            }
+        }
+
+        if (!matchedOrca && allowFlexibleTime) {
+            if (tuple.sixKey && orcaBySixKey.has(tuple.sixKey)) {
+                const candidates = orcaBySixKey.get(tuple.sixKey);
+                if (candidates.length === 1) {
+                    matchedOrca = candidates[0].sess;
+                    matchType = 'flexible_6key';
+                }
+            } else if (tuple.fiveKeyDateCore && orcaByFiveKeyDateCore.has(tuple.fiveKeyDateCore)) {
+                const compatible = orcaByFiveKeyDateCore
+                    .get(tuple.fiveKeyDateCore)
+                    .filter((c) => isPlatformMirrorCompatible(tuple.platform, c.tuple.platform));
+                if (compatible.length === 1) {
+                    matchedOrca = compatible[0].sess;
+                    matchType = 'flexible_6key';
+                }
             }
         }
 
@@ -645,6 +698,7 @@ export function syncOrcaAndMcrData(orcaRawLogs = [], mcrRawLogs = [], fidsSchedu
     const unifiedLiveSessions = orcaSessions.map((sess) => {
         const matches = mcrMatchesByOrcaId.get(sess.id) || [];
         const hasExact = matches.some((m) => m.matchType === 'exact_7key');
+        const hasMirror = matches.some((m) => m.matchType === 'mirror_platform');
         if (matches.length > 0) matchedSessionCount++;
 
         const summary = summarizeMcrGroup(matches.map((m) => m.log));
@@ -657,7 +711,9 @@ export function syncOrcaAndMcrData(orcaRawLogs = [], mcrRawLogs = [], fidsSchedu
             sevenKey: tuple.sevenKey,
             hasAiData: true,
             hasMcrData: matches.length > 0,
-            syncMatchType: matches.length === 0 ? 'orca_only' : (hasExact ? 'exact_7key' : 'flexible_6key'),
+            syncMatchType: matches.length === 0
+                ? 'orca_only'
+                : (hasExact ? 'exact_7key' : (hasMirror ? 'mirror_platform' : 'flexible_6key')),
             ...summary,
         };
     });

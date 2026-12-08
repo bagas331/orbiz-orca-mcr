@@ -181,6 +181,9 @@ function renderMatchBadge(matchType) {
     if (matchType === 'exact_7key') {
         return `<span class="badge bg-success-subtle text-success border border-success">Cocok 7-Key</span>`;
     }
+    if (matchType === 'mirror_platform') {
+        return `<span class="badge bg-success-subtle text-success border border-success">Cocok (Mirror)</span>`;
+    }
     if (matchType === 'flexible_6key') {
         return `<span class="badge bg-info-subtle text-info border border-info">Toleransi Jam</span>`;
     }
@@ -461,7 +464,7 @@ function rowMatchesFilters(row) {
 
     let mMatch = true;
     if (ms === 'matched') {
-        mMatch = row.syncMatchType === 'exact_7key' || row.syncMatchType === 'flexible_6key';
+        mMatch = row.syncMatchType === 'exact_7key' || row.syncMatchType === 'mirror_platform' || row.syncMatchType === 'flexible_6key';
     } else if (ms !== 'all') {
         mMatch = row.syncMatchType === ms;
     }
@@ -484,7 +487,7 @@ function getTargetRows() {
 }
 
 function updateSummaryStats() {
-    const matchedCount = filteredRows.filter((r) => r.syncMatchType === 'exact_7key' || r.syncMatchType === 'flexible_6key').length;
+    const matchedCount = filteredRows.filter((r) => r.syncMatchType === 'exact_7key' || r.syncMatchType === 'mirror_platform' || r.syncMatchType === 'flexible_6key').length;
     const orcaOnlyCount = filteredRows.filter((r) => r.syncMatchType === 'orca_only').length;
     const mcrOnlyCount = filteredRows.filter((r) => r.syncMatchType === 'mcr_only').length;
     const targetRows = getTargetRows();

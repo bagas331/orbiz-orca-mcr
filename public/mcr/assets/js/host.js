@@ -202,12 +202,17 @@ function pushHostLog(actionMsg) {
     let platformCode = "UN"; 
     if (session && session.platform) {
         let fidsP = session.platform.toUpperCase();
-        if (fidsP.includes('TIKTOK')) platformCode = 'TT';
-        else if (fidsP.includes('SHOPEE')) platformCode = 'SP';
-        else if (fidsP.includes('MULTI') || fidsP.includes('ST')) platformCode = 'ST';
+        const hasTt = fidsP.includes('TIKTOK');
+        const hasSp = fidsP.includes('SHOPEE');
+        if ((hasTt && hasSp) || fidsP.includes('MULTI') || fidsP.includes('MIRROR') || fidsP === 'ST') platformCode = 'ST';
+        else if (hasTt) platformCode = 'TT';
+        else if (hasSp) platformCode = 'SP';
     } else {
-        if (bUpper.includes('TIKTOK')) platformCode = "TT";
-        else if (bUpper.includes('SHOPEE')) platformCode = "SP";
+        const hasTt = bUpper.includes('TIKTOK');
+        const hasSp = bUpper.includes('SHOPEE');
+        if (hasTt && hasSp) platformCode = "ST";
+        else if (hasTt) platformCode = "TT";
+        else if (hasSp) platformCode = "SP";
     }
 
     const shopIdMap = {
