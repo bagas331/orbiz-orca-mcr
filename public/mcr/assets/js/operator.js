@@ -201,6 +201,107 @@ function renderCards() {
 function timeToMin(t) { if(!t) return 0; let [h, m] = t.split(':').map(Number); return (h || 0) * 60 + (m || 0); }
 function listenToFIDS() { db.ref('fids_data').on('value', snap => { const data = snap.val(); if(data) fidsSchedules = JSON.parse(data); syncScheduleWithUI(); }); }
 
+// === SILENT ZERO-INCIDENT SESSION RECORDER (FOR SHEET SYNC ONLY) ===
+// Records 1 idempotent entry per online active studio session into isolated `orbiz_mcr_sessions/{date}/{key}`.
+// Never writes to `orbiz_help_logs`, never alters Command Center UI, and fails silently.
+let operatorSessionRecordDisabled = false;
+let recordedOperatorSessionDate = "";
+const recordedOperatorSessionSigs = new Set();
+
+function sanitizeOperatorSessionPart(raw, maxLen = 40) {
+    return String(raw || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, maxLen) || 'NA';
+}
+
+function formatOperatorScheduleRange(startTime, durationMin) {
+    const m = String(startTime || '').trim().match(/^(\d{1,2})[:.](\d{2})/);
+    if (!m) return '';
+    const sh = Math.min(23, Math.max(0, parseInt(m[1], 10)));
+    const sm = Math.min(59, Math.max(0, parseInt(m[2], 10)));
+    const dur = Number.isFinite(Number(durationMin)) && Number(durationMin) > 0 ? Math.round(Number(durationMin)) : 60;
+    const endTotal = Math.min(24 * 60, sh * 60 + sm + dur);
+    const eh = Math.floor(endTotal / 60);
+    const em = endTotal % 60;
+    return `${String(sh).padStart(2, '0')}:${String(sm).padStart(2, '0')} - ${String(eh).padStart(2, '0')}:${String(em).padStart(2, '0')}`;
+}
+
+function recordOperatorMonitoredSession(std, activeSession, studioState, todayStr) {
+    try {
+        if (operatorSessionRecordDisabled || isViewMode || !std || !activeSession || !studioState) return;
+        if (!studioState.online || studioState.forceIdle) return;
+
+        if (recordedOperatorSessionDate !== todayStr) {
+            recordedOperatorSessionDate = todayStr;
+            recordedOperatorSessionSigs.clear();
+        }
+
+        const brand = String(activeSession.brand || '').trim();
+        const bUpper = brand.toUpperCase();
+        if (!brand || brand === '-' || bUpper.includes('IDLE') || bUpper.includes('SYNCING')) return;
+
+        const host = String(
+            (studioState.host && studioState.host !== '-' ? studioState.host : '') || activeSession.host || ''
+        ).trim();
+        if (!host || host === '-') return;
+
+        const scheduleRange = formatOperatorScheduleRange(activeSession.time, activeSession.duration);
+        const stdFids = std.fidsId || `STD-${String(std.id || '').replace(/studio\s*/i, '').trim()}`;
+        const sessionKey = `${sanitizeOperatorSessionPart(stdFids, 16)}__${sanitizeOperatorSessionPart(scheduleRange.replace(/[:\s]/g, ''), 16)}__${sanitizeOperatorSessionPart(brand, 44)}`;
+        const platformLabel = String(activeSession.platform || '-').trim() || '-';
+
+        const dedupeSig = `${todayStr}|${sessionKey}|${host.toUpperCase()}|${platformLabel.toUpperCase()}`;
+        if (recordedOperatorSessionSigs.has(dedupeSig)) return;
+        recordedOperatorSessionSigs.add(dedupeSig);
+
+        const now = new Date();
+        const dmyy = `${now.getDate()}${now.getMonth() + 1}${String(now.getFullYear()).slice(-2)}`;
+        let hhmm = "0000";
+        if (activeSession.time) {
+            const [startH, startM] = activeSession.time.split(':').map(Number);
+            const endH = (startH + Math.floor((startM + (parseInt(activeSession.duration, 10) || 60)) / 60)) % 24;
+            hhmm = `${String(startH).padStart(2, '0')}${String(endH).padStart(2, '0')}`;
+        }
+        const pUp = platformLabel.toUpperCase();
+        const hasTt = pUp.includes('TIKTOK') || bUpper.includes('TIKTOK');
+        const hasSp = pUp.includes('SHOPEE') || bUpper.includes('SHOPEE');
+        const platCode = (hasTt && hasSp) || pUp.includes('MULTI') || pUp.includes('MIRROR') ? 'ST' : (hasTt ? 'TT' : (hasSp ? 'SP' : 'UN'));
+        const brandCode = bUpper.replace(/TIKTOK|SHOPEE/gi, '').replace(/[^A-Z0-9]/gi, '').substring(0, 3) || 'LIV';
+        const activeBranch = window.MCR_BRANCH || 'Jakarta';
+
+        const payload = {
+            date: todayStr,
+            scheduleTime: scheduleRange,
+            studio: std.id,
+            studioFidsId: stdFids,
+            brand: brand,
+            platform: platformLabel,
+            host: host,
+            liveId: `${dmyy}_${hhmm}_${platCode}${brandCode}`,
+            branch: activeBranch,
+            location: activeBranch,
+            group: activeSession.group || std.group || (activeBranch === 'Bandung' ? 'ORCA' : 'ORBIZ'),
+            status: 'MONITORED_OK',
+            source: 'mcr_session',
+            recordedBy: 'operator',
+            timestamp: Date.now(),
+            updatedAt: Date.now()
+        };
+
+        db.ref(`orbiz_mcr_sessions/${todayStr}/${sessionKey}`).update(payload).catch(err => {
+            const msg = String(err && err.message ? err.message : err || '');
+            if (/PERMISSION_DENIED/i.test(msg)) {
+                operatorSessionRecordDisabled = true;
+            } else {
+                recordedOperatorSessionSigs.delete(dedupeSig);
+            }
+        });
+    } catch (_) {}
+}
+
 function syncScheduleWithUI() {
     if(studioRegistry.length === 0) return;
     const now = new Date(); const timeNow = now.getHours() * 60 + now.getMinutes(); const today = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
@@ -214,6 +315,7 @@ function syncScheduleWithUI() {
             if (s.forceIdle) { if (s.brand !== "IDLE_MODE") { updates[`${idStr}/brand`] = "IDLE_MODE"; updates[`${idStr}/host`] = "-"; } } 
             else if (activeSession) {
                 if (s.brand !== activeSession.brand || s.host !== activeSession.host) { updates[`${idStr}/brand`] = activeSession.brand; updates[`${idStr}/host`] = activeSession.host; if (s.brand !== undefined && s.brand !== activeSession.brand) updates[`${idStr}/helpCount`] = 0; }
+                recordOperatorMonitoredSession(std, activeSession, s, today);
             } else {
                 const endedSession = fidsSchedules.find(sch => sch.date === today && sch.studio === fidsId && sch.brand === s.brand && timeNow >= (timeToMin(sch.time) + parseInt(sch.duration)));
                 if (endedSession) { updates[`${idStr}/brand`] = "IDLE_MODE"; updates[`${idStr}/host`] = "-"; }

@@ -449,3 +449,49 @@ test('Mirror platform subset matches ORCA Shopee,Tiktok while strictly rejecting
     const kisprayMcr = res.unifiedLiveSessions.find(s => s.brand === 'KISPRAY' && !s.hasAiData);
     assert.equal(kisprayMcr.syncMatchType, 'mcr_only');
 });
+
+test('Zero-incident orbiz_mcr_sessions records sync with ORCA cleanly without inflating incident counts', () => {
+    const reg = [
+        { id: 'Studio 12', fidsId: 'STD-12', group: 'ORCA', name: '12', branch: 'Bandung', location: 'Bandung' },
+        { id: 'STUDIO 1', fidsId: 'STD-1', group: 'ORBIZ', name: '1', branch: 'Jakarta', location: 'Jakarta' },
+    ];
+    const orca = [
+        // Smooth session with 0 MCR incidents in Bandung
+        { id: 'orca_clean_bdg', branch: 'Bandung', organization: 'ORCA', dateDay: '2026-12-09', lsTime: '21:00 - 23:00', studio_id: 'Studio 12 BDG', brand: 'ASTRA OTOSHOP', platform: 'Shopee, Tiktok', host_name: 'JO', total_duration_seconds: 7200, facing_camera_seconds: 6500, speaking_seconds: 5500 },
+        // Session in Jakarta with BOTH a session record AND 1 real Mic Silence incident
+        { id: 'orca_inc_jkt', branch: 'Jakarta', organization: 'ORBIZ', dateDay: '2026-12-09', lsTime: '19:00 - 21:00', studio_id: 'Studio 1 JKT', brand: 'VEET SHOPEE', platform: 'Shopee', host_name: 'NOVA', total_duration_seconds: 7200, facing_camera_seconds: 6200, speaking_seconds: 5100 },
+    ];
+    const incidentLogs = [
+        { id: '-J1', branch: 'Jakarta', location: 'Jakarta', brand: 'VEET SHOPEE', date: '09/12/26', host: 'NOVA', liveId: '91226_1921_SPVEE', msg: '[91226_1921_SPVEE] VEET SHOPEE STUDIO 1 [MIC SILENCE] Restored. Total Silence: 22 Secs.', time: '19:30:00', timestamp: 1796819400000 },
+    ];
+    const sessionRecords = [
+        { id: 'sess:Bandung:2026-12-09:STD-12__2100-2300__ASTRA_OTOSHOP', source: 'mcr_session', activityType: 'SESSION_MONITORED', branch: 'Bandung', location: 'Bandung', group: 'ORCA', date: '2026-12-09', scheduleTime: '21:00 - 23:00', studio: 'Studio 12', studioFidsId: 'STD-12', brand: 'ASTRA OTOSHOP', platform: 'Shopee, Tiktok', host: 'JO', liveId: '91226_2123_STAST', timestamp: 1796824800000 },
+        { id: 'sess:Jakarta:2026-12-09:STD-1__1900-2100__VEET_SHOPEE', source: 'mcr_session', activityType: 'SESSION_MONITORED', branch: 'Jakarta', location: 'Jakarta', group: 'ORBIZ', date: '2026-12-09', scheduleTime: '19:00 - 21:00', studio: 'STUDIO 1', studioFidsId: 'STD-1', brand: 'VEET SHOPEE', platform: 'Shopee', host: 'NOVA', liveId: '91226_1921_SPVEE', timestamp: 1796817600000 },
+    ];
+
+    const res = syncOrcaAndMcrData(orca, incidentLogs, [], reg, { allowFlexibleTime: true, sessionRecords });
+    assert.equal(res.stats.matchedSessionCount, 2);
+    assert.equal(res.stats.monitoredSessionCount, 2);
+    assert.equal(res.stats.orcaOnlyCount, 0);
+    assert.equal(res.stats.mcrOnlySessionCount, 0);
+
+    const bdg = res.unifiedLiveSessions.find(s => s.brand === 'ASTRA OTOSHOP');
+    assert.equal(bdg.syncMatchType, 'exact_7key');
+    assert.equal(bdg.hasMcrData, true);
+    assert.equal(bdg.mcrSessionMonitored, true);
+    assert.equal(bdg.mcrLogCount, 0);
+    assert.equal(bdg.mcrManualHelpCount, 0);
+    assert.equal(bdg.mcrMicSilenceCount, 0);
+    assert.equal(bdg.mcrBackupCount, 0);
+    assert.equal(bdg.mcrLiveIds, '91226_2123_STAST');
+    assert.equal(bdg.mcrActivitiesSummary, 'Sesi Normal (Tanpa Insiden MCR)');
+
+    const jkt = res.unifiedLiveSessions.find(s => s.brand === 'VEET SHOPEE');
+    assert.equal(jkt.syncMatchType, 'exact_7key');
+    assert.equal(jkt.mcrSessionMonitored, true);
+    assert.equal(jkt.mcrLogCount, 1); // ONLY real incident counted, not double-counted
+    assert.equal(jkt.mcrMicSilenceCount, 1);
+    assert.equal(jkt.mcrMicSilenceSeconds, 22);
+    assert.ok(jkt.mcrActivitiesSummary.includes('MIC SILENCE (22s'));
+    assert.ok(!jkt.mcrActivitiesSummary.includes('Sesi Normal'));
+});

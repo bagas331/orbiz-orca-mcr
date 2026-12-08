@@ -274,10 +274,11 @@ async function fetchSingleBranchMcrDataset(branchName, maxLogsPerBranch) {
         ? Math.min(maxLogsPerBranch, 15000)
         : DEFAULT_MAX_LOGS_PER_BRANCH;
 
-    const [logsSnap, rawSchedules, registrySnap] = await Promise.all([
+    const [logsSnap, rawSchedules, registrySnap, sessionsSnap] = await Promise.all([
         get(query(ref(mcrRtdb, 'orbiz_help_logs'), limitToLast(safeLimit))),
         readExistingMcrSchedules(mcrRtdb),
         get(ref(mcrRtdb, 'orbiz_help_system/studio_registry')),
+        get(query(ref(mcrRtdb, 'orbiz_mcr_sessions'), limitToLast(60))).catch(() => null),
     ]);
 
     const rawLogsObj = logsSnap.val();
@@ -320,11 +321,35 @@ async function fetchSingleBranchMcrDataset(branchName, maxLogsPerBranch) {
         studioRegistry = deriveStudioRegistryReadOnly(helpSysSnap.val(), branchName, defaultGroup);
     }
 
-    return { branch: branchName, logs, schedules, studioRegistry };
+    // Read-only flatten of zero-incident monitored sessions (`orbiz_mcr_sessions/{YYYY-MM-DD}/{sessionKey}`)
+    const sessionRecords = [];
+    const rawSessionsByDate = sessionsSnap && typeof sessionsSnap.val === 'function' ? sessionsSnap.val() : null;
+    if (rawSessionsByDate && typeof rawSessionsByDate === 'object') {
+        for (const [dateKey, dayMap] of Object.entries(rawSessionsByDate)) {
+            if (!dayMap || typeof dayMap !== 'object') continue;
+            for (const [sessKey, rec] of Object.entries(dayMap)) {
+                if (!rec || typeof rec !== 'object') continue;
+                sessionRecords.push({
+                    id: `sess:${branchName}:${dateKey}:${sessKey}`,
+                    ...rec,
+                    date: rec.date || dateKey,
+                    branch: branchName,
+                    location: rec.location || branchName,
+                    source: 'mcr_session',
+                    activityType: 'SESSION_MONITORED',
+                    timestamp: Number(rec.timestamp || rec.updatedAt) || 0,
+                });
+            }
+        }
+    }
+    sessionRecords.sort((a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0));
+
+    return { branch: branchName, logs, schedules, studioRegistry, sessionRecords };
 }
 
 /**
  * Strictly read-only fetch of MCR operational logs (`orbiz_help_logs`),
+ * zero-incident monitored sessions (`orbiz_mcr_sessions`),
  * schedules (`fids_data`), and studio registry across BOTH Jakarta & Bandung
  * (or a subset specified in `options.branches`).
  */
@@ -341,6 +366,7 @@ export async function fetchMcrLogsDataset(options = {}) {
     const logs = [];
     const schedules = [];
     const studioRegistry = [];
+    const sessionRecords = [];
     const errors = [];
 
     settled.forEach((res, idx) => {
@@ -349,6 +375,9 @@ export async function fetchMcrLogsDataset(options = {}) {
             logs.push(...res.value.logs);
             schedules.push(...res.value.schedules);
             studioRegistry.push(...res.value.studioRegistry);
+            if (Array.isArray(res.value.sessionRecords)) {
+                sessionRecords.push(...res.value.sessionRecords);
+            }
         } else {
             const msg = res.reason?.message || String(res.reason || 'Unknown error');
             console.warn(`[MCR Fetch:${bName}] Gagal memuat:`, msg);
@@ -361,11 +390,13 @@ export async function fetchMcrLogsDataset(options = {}) {
     }
 
     logs.sort((a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0));
+    sessionRecords.sort((a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0));
 
     return {
         logs,
         schedules,
         studioRegistry,
+        sessionRecords,
         branchErrors: errors,
     };
 }

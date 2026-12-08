@@ -17,6 +17,7 @@ const LIVE_MCR_ACTIVITY_TYPES = new Set([
     'IZIN BACKUP',
     'IZIN BACKUP START',
     'PESAN OPERATOR',
+    'SESSION_MONITORED',
 ]);
 
 function normText(v) {
@@ -288,9 +289,12 @@ export function enrichMcrLogs(rawLogs = [], fidsSchedules = [], studioRegistry =
     const enriched = [];
 
     for (const log of sorted) {
-        const parsed = parseMcrLogActivity(log.msg);
+        const isSessionRecord = log.source === 'mcr_session' || log.activityType === 'SESSION_MONITORED';
+        const parsed = isSessionRecord
+            ? { activityType: 'SESSION_MONITORED', durationSec: 0, studioToken: '', liveIdFromMsg: '' }
+            : parseMcrLogActivity(log.msg);
         const dateYmd = normalizeDateYmd(log.date, log.timestamp);
-        const studioKey = normalizeStudioKey(log.studio || parsed.studioToken);
+        const studioKey = normalizeStudioKey(log.studio || log.studioFidsId || parsed.studioToken);
         const logLocKey = normalizeLocationKey(log.location || log.branch);
         const reg = studioKey
             ? ((logLocKey && regByLocStudio.get(`${logLocKey}|${studioKey}`)) || regByStudioFallback.get(studioKey) || null)
@@ -326,10 +330,10 @@ export function enrichMcrLogs(rawLogs = [], fidsSchedules = [], studioRegistry =
         });
 
         const location = formatLocationLabel(log.location || log.branch || fidsMatch?.location || 'Jakarta');
-        const organization = fidsMatch?.group || reg?.group || (effectiveLocKey === 'bandung' ? 'ORCA' : 'ORBIZ');
+        const organization = log.group || fidsMatch?.group || reg?.group || (effectiveLocKey === 'bandung' ? 'ORCA' : 'ORBIZ');
 
-        let scheduleTime = '';
-        if (fidsMatch?.time) {
+        let scheduleTime = normalizeScheduleTimeRange(log.scheduleTime);
+        if (!scheduleTime && fidsMatch?.time) {
             scheduleTime = normalizeScheduleTimeRange(
                 `${fidsMatch.time} - ${computeEndTimeFromStartAndDuration(fidsMatch.time, fidsMatch.duration)}`
             );
@@ -344,11 +348,12 @@ export function enrichMcrLogs(rawLogs = [], fidsSchedules = [], studioRegistry =
         if (!brand && fidsMatch?.brand) brand = fidsMatch.brand;
         if (!host && fidsMatch?.host) host = fidsMatch.host;
 
+        const explicitPlat = normalizePlatformKey(log.platform) ? log.platform : '';
         const platform = formatPlatformLabel(
-            fidsMatch?.platform || inferPlatformFromBrandOrLiveId(brand, liveId)
+            explicitPlat || fidsMatch?.platform || inferPlatformFromBrandOrLiveId(brand, liveId)
         );
         const studioLabel = studioKey
-            ? formatStudioLabel(reg?.fidsId || parsed.studioToken || studioKey, location)
+            ? formatStudioLabel(reg?.fidsId || log.studioFidsId || parsed.studioToken || studioKey, location)
             : '-';
 
         if (studioKey && (brand || liveId || scheduleTime)) {
@@ -541,6 +546,8 @@ function summarizeMcrGroup(entries) {
     let backupSeconds = 0;
     let acknowledgeCount = 0;
     let directMessageCount = 0;
+    let incidentLogCount = 0;
+    let hasSessionMonitored = false;
     const summaries = [];
     const mcrLogIds = [];
     const liveIdsSet = new Set();
@@ -549,6 +556,12 @@ function summarizeMcrGroup(entries) {
         mcrLogIds.push(log.id);
         if (log.liveId && log.liveId !== '-') liveIdsSet.add(log.liveId);
 
+        if (log.activityType === 'SESSION_MONITORED') {
+            hasSessionMonitored = true;
+            continue;
+        }
+
+        incidentLogCount++;
         switch (log.activityType) {
             case 'MANUAL HELP':
                 manualHelpCount++;
@@ -584,7 +597,8 @@ function summarizeMcrGroup(entries) {
     }
 
     return {
-        mcrLogCount: entries.length,
+        mcrLogCount: incidentLogCount,
+        mcrSessionMonitored: hasSessionMonitored,
         mcrManualHelpCount: manualHelpCount,
         mcrManualHelpSeconds: manualHelpSeconds,
         mcrMicSilenceCount: micSilenceCount,
@@ -594,7 +608,7 @@ function summarizeMcrGroup(entries) {
         mcrAcknowledgeCount: acknowledgeCount,
         mcrDirectMessageCount: directMessageCount,
         mcrLiveIds: Array.from(liveIdsSet).join(', ') || '-',
-        mcrActivitiesSummary: summaries.join('; ') || '-',
+        mcrActivitiesSummary: summaries.join('; ') || (hasSessionMonitored ? 'Sesi Normal (Tanpa Insiden MCR)' : '-'),
         mcrLogIds,
     };
 }
@@ -607,14 +621,20 @@ function summarizeMcrGroup(entries) {
  */
 export function syncOrcaAndMcrData(orcaRawLogs = [], mcrRawLogs = [], fidsSchedules = [], studioRegistry = [], options = {}) {
     const allowFlexibleTime = options.allowFlexibleTime !== false;
+    const extraSessionRecords = Array.isArray(options.sessionRecords) ? options.sessionRecords : [];
+    const combinedRawMcr = [
+        ...(Array.isArray(mcrRawLogs) ? mcrRawLogs : []),
+        ...extraSessionRecords,
+    ];
 
     const orcaSessions = (Array.isArray(orcaRawLogs) ? orcaRawLogs : [])
         .filter((l) => l && typeof l === 'object' && normalizeBrandKey(l.brand))
         .map(normalizeOrcaSessionRecord);
 
-    const allEnrichedMcr = enrichMcrLogs(mcrRawLogs, fidsSchedules, studioRegistry);
+    const allEnrichedMcr = enrichMcrLogs(combinedRawMcr, fidsSchedules, studioRegistry);
     const liveMcrLogs = allEnrichedMcr.filter(isLiveStreamingMcrLog);
     const excludedNonLiveMcrCount = allEnrichedMcr.length - liveMcrLogs.length;
+    const monitoredSessionCount = liveMcrLogs.filter((l) => l.activityType === 'SESSION_MONITORED').length;
 
     const orcaBySevenKey = new Map();
     const orcaBySixKeyWithTime = new Map();
@@ -797,6 +817,7 @@ export function syncOrcaAndMcrData(orcaRawLogs = [], mcrRawLogs = [], fidsSchedu
             orcaOnlyCount: orcaSessions.length - matchedSessionCount,
             mcrOnlySessionCount,
             totalLiveMcrLogs: liveMcrLogs.length,
+            monitoredSessionCount,
             matchedMcrLogCount,
             excludedNonLiveMcrCount,
         },

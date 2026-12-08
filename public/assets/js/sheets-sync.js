@@ -88,7 +88,7 @@ const paginationUlEl = document.getElementById('pagination-ul');
 
 // State
 let rawOrcaLogs = [];
-let mcrDataset = { logs: [], schedules: [], studioRegistry: [] };
+let mcrDataset = { logs: [], schedules: [], studioRegistry: [], sessionRecords: [] };
 let unifiedLiveRows = [];
 let filteredRows = [];
 let excludedNonLiveMcrCount = 0;
@@ -378,7 +378,7 @@ function recomputeUnifiedData() {
         mcrDataset.logs,
         mcrDataset.schedules,
         mcrDataset.studioRegistry,
-        { allowFlexibleTime }
+        { allowFlexibleTime, sessionRecords: mcrDataset.sessionRecords || [] }
     );
     unifiedLiveRows = synced.unifiedLiveSessions;
     excludedNonLiveMcrCount = synced.stats.excludedNonLiveMcrCount || 0;

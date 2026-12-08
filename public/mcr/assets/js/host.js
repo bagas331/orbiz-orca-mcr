@@ -257,6 +257,149 @@ function pushHostLog(actionMsg) {
     });
 }
 
+// === SILENT ZERO-INCIDENT SESSION RECORDER (FOR SHEET SYNC ONLY) ===
+// Writes 1 idempotent record per active live session into isolated `orbiz_mcr_sessions/{date}/{key}`.
+// Never writes to `orbiz_help_logs` and fails silently so live hosts/operators are never disrupted.
+let mcrSessionRecordDisabled = false;
+let recordedMcrSessionDate = "";
+const recordedMcrSessionSigs = new Set();
+
+function sanitizeMcrSessionPart(raw, maxLen = 40) {
+    return String(raw || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, maxLen) || 'NA';
+}
+
+function formatMcrScheduleRange(startTime, durationMin) {
+    const m = String(startTime || '').trim().match(/^(\d{1,2})[:.](\d{2})/);
+    if (!m) return '';
+    const sh = Math.min(23, Math.max(0, parseInt(m[1], 10)));
+    const sm = Math.min(59, Math.max(0, parseInt(m[2], 10)));
+    const dur = Number.isFinite(Number(durationMin)) && Number(durationMin) > 0 ? Math.round(Number(durationMin)) : 60;
+    const endTotal = Math.min(24 * 60, sh * 60 + sm + dur);
+    const eh = Math.floor(endTotal / 60);
+    const em = endTotal % 60;
+    return `${String(sh).padStart(2, '0')}:${String(sm).padStart(2, '0')} - ${String(eh).padStart(2, '0')}:${String(em).padStart(2, '0')}`;
+}
+
+function buildMcrSessionKey(studioFidsId, scheduleRange, brand) {
+    const stdPart = sanitizeMcrSessionPart(studioFidsId, 16);
+    const timePart = sanitizeMcrSessionPart(String(scheduleRange || '').replace(/[:\s]/g, ''), 16);
+    const brandPart = sanitizeMcrSessionPart(brand, 44);
+    return `${stdPart}__${timePart}__${brandPart}`;
+}
+
+function recordActiveMcrSession(studioName) {
+    try {
+        if (mcrSessionRecordDisabled || !isMicMonitoringActive || !studioName) return;
+        const now = new Date();
+        const ddNum = now.getDate(); const mmNum = now.getMonth() + 1; const yyStr = String(now.getFullYear()).slice(-2);
+        const dmyy = `${parseInt(ddNum, 10)}${parseInt(mmNum, 10)}${yyStr}`;
+        const todayStr = `${now.getFullYear()}-${String(mmNum).padStart(2, '0')}-${String(ddNum).padStart(2, '0')}`;
+        if (recordedMcrSessionDate !== todayStr) {
+            recordedMcrSessionDate = todayStr;
+            recordedMcrSessionSigs.clear();
+        }
+
+        const regData = studioRegistry.find(s => s.id === studioName);
+        const targetStudioFids = regData ? regData.fidsId : `STD-${String(studioName).replace(/studio\s*/i, '').trim()}`;
+        const timeNow = now.getHours() * 60 + now.getMinutes();
+
+        let session = fidsSchedules.find(s => {
+            if (s.date !== todayStr || s.studio !== targetStudioFids) return false;
+            const sStart = timeToMin(s.time);
+            const sEnd = sStart + (parseInt(s.duration, 10) || 60);
+            return timeNow >= sStart && timeNow < sEnd;
+        });
+        if (!session && currentBrand && !currentBrand.includes("IDLE") && currentBrand !== "-" && currentBrand !== "SYNCING...") {
+            session = fidsSchedules.find(s => s.date === todayStr && s.studio === targetStudioFids && String(s.brand || '').trim().toUpperCase() === currentBrand);
+        }
+
+        const effectiveBrand = String((session && session.brand) || currentBrand || '').trim();
+        const bUpper = effectiveBrand.toUpperCase();
+        if (!effectiveBrand || effectiveBrand === "-" || bUpper.includes("IDLE") || bUpper.includes("SYNCING") || bUpper === "NO SCHEDULE") {
+            return;
+        }
+
+        let platformCode = "UN";
+        let platformLabel = "-";
+        if (session && session.platform) {
+            platformLabel = String(session.platform).trim();
+            const fidsP = platformLabel.toUpperCase();
+            const hasTt = fidsP.includes('TIKTOK');
+            const hasSp = fidsP.includes('SHOPEE');
+            if ((hasTt && hasSp) || fidsP.includes('MULTI') || fidsP.includes('MIRROR') || fidsP === 'ST') platformCode = 'ST';
+            else if (hasTt) platformCode = 'TT';
+            else if (hasSp) platformCode = 'SP';
+        } else {
+            const hasTt = bUpper.includes('TIKTOK');
+            const hasSp = bUpper.includes('SHOPEE');
+            if (hasTt && hasSp) { platformCode = "ST"; platformLabel = "Shopee, Tiktok"; }
+            else if (hasTt) { platformCode = "TT"; platformLabel = "Tiktok"; }
+            else if (hasSp) { platformCode = "SP"; platformLabel = "Shopee"; }
+        }
+
+        const scheduleRange = session ? formatMcrScheduleRange(session.time, session.duration) : '';
+        let hhmm = "0000";
+        if (session && session.time) {
+            const [startH, startM] = session.time.split(':').map(Number);
+            const endH = (startH + Math.floor((startM + (parseInt(session.duration, 10) || 60)) / 60)) % 24;
+            hhmm = `${String(startH).padStart(2, '0')}${String(endH).padStart(2, '0')}`;
+        } else {
+            const nowH = now.getHours();
+            hhmm = `${String(nowH).padStart(2, '0')}${String((nowH + 2) % 24).padStart(2, '0')}`;
+        }
+        const cleanBrandCode = bUpper.replace(/TIKTOK|SHOPEE/gi, '').replace(/[^A-Z0-9]/gi, '').substring(0, 3) || 'LIV';
+        const liveId = `${dmyy}_${hhmm}_${platformCode}${cleanBrandCode}`;
+        const sessionKey = buildMcrSessionKey(targetStudioFids, scheduleRange || hhmm, effectiveBrand);
+
+        db.ref(`orbiz_help_system/${studioName}/host`).once('value').then(snap => {
+            try {
+                let hostName = String((snap && snap.val()) || "").trim();
+                if ((!hostName || hostName === "-") && session && session.host) {
+                    hostName = String(session.host).trim();
+                }
+                if (!hostName || hostName === "-") return;
+
+                const dedupeSig = `${todayStr}|${sessionKey}|${hostName.toUpperCase()}|${platformLabel.toUpperCase()}`;
+                if (recordedMcrSessionSigs.has(dedupeSig)) return;
+                recordedMcrSessionSigs.add(dedupeSig);
+
+                const payload = {
+                    date: todayStr,
+                    scheduleTime: scheduleRange || '',
+                    studio: studioName,
+                    studioFidsId: targetStudioFids,
+                    brand: effectiveBrand,
+                    platform: platformLabel,
+                    host: hostName,
+                    liveId: liveId,
+                    branch: _hostBranch,
+                    location: _hostBranch,
+                    group: (session && session.group) || (regData && regData.group) || (_hostBranch === 'Bandung' ? 'ORCA' : 'ORBIZ'),
+                    status: 'MONITORED_OK',
+                    source: 'mcr_session',
+                    recordedBy: 'host',
+                    timestamp: Date.now(),
+                    updatedAt: Date.now()
+                };
+
+                db.ref(`orbiz_mcr_sessions/${todayStr}/${sessionKey}`).update(payload).catch(err => {
+                    const msg = String(err && err.message ? err.message : err || '');
+                    if (/PERMISSION_DENIED/i.test(msg)) {
+                        mcrSessionRecordDisabled = true;
+                    } else {
+                        recordedMcrSessionSigs.delete(dedupeSig);
+                    }
+                });
+            } catch (_) {}
+        }).catch(() => {});
+    } catch (_) {}
+}
+
 function updateUIState(state, btnText, msgText) {
     mainBtn.className = `help-button state-${state}`; mainBtn.innerHTML = btnText; statusMsg.innerText = msgText;
     if(state === 'active') { statusMsg.style.color = "var(--color-cyan)"; statusMsg.style.textShadow = "0 0 5px var(--color-cyan)"; visualizerColor = "#22d3ee"; canvas.style.borderColor = "var(--color-cyan)"; } 
@@ -421,7 +564,13 @@ mainBtn.addEventListener('click', async () => {
             drawWaveform(analyser, dataArrayTime, bufferLength);
             setInterval(() => autoMonitor(analyser, dataArrayFreq), 100);
 
-            setInterval(() => { if(isMicMonitoringActive) db.ref(`orbiz_help_system/${targetStudio}`).update({ lastBeat: Date.now() }); }, 30000);
+            setTimeout(() => recordActiveMcrSession(targetStudio), 3000);
+            setInterval(() => {
+                if (isMicMonitoringActive) {
+                    db.ref(`orbiz_help_system/${targetStudio}`).update({ lastBeat: Date.now() });
+                    recordActiveMcrSession(targetStudio);
+                }
+            }, 30000);
 
         } catch (e) { alert("Sistem gagal mengakses Mikrofon!"); }
     } else {
