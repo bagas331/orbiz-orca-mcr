@@ -9,6 +9,7 @@ import {
     enrichMcrLogs,
     isLiveStreamingMcrLog,
     syncOrcaAndMcrData,
+    filterOrcaAndMcrUnifiedRows,
 } from '../public/assets/js/modules/orca-mcr-log-sync.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -494,4 +495,20 @@ test('Zero-incident orbiz_mcr_sessions records sync with ORCA cleanly without in
     assert.equal(jkt.mcrMicSilenceSeconds, 22);
     assert.ok(jkt.mcrActivitiesSummary.includes('MIC SILENCE (22s'));
     assert.ok(!jkt.mcrActivitiesSummary.includes('Sesi Normal'));
+});
+
+test('filterOrcaAndMcrUnifiedRows consolidates synced ORCA+MCR and no-log ORCA across Jakarta & Bandung while excluding orphan mcr_only', () => {
+    const rows = [
+        { id: 'orca:1', location: 'Jakarta', hasAiData: true, syncMatchType: 'exact_7key' },
+        { id: 'orca:2', location: 'Bandung', hasAiData: true, syncMatchType: 'mirror_platform' },
+        { id: 'orca:3', location: 'Bandung', hasAiData: true, syncMatchType: 'flexible_6key' },
+        { id: 'orca:4', location: 'Jakarta', hasAiData: true, syncMatchType: 'orca_only' },
+        { id: 'orca:5', location: 'Bandung', hasAiData: true, syncMatchType: 'orca_only' },
+        { id: 'mcr:orphan1', location: 'Jakarta', hasAiData: false, syncMatchType: 'mcr_only' },
+        { id: 'mcr:orphan2', location: 'Bandung', hasAiData: false, syncMatchType: 'mcr_only' },
+    ];
+    const kept = filterOrcaAndMcrUnifiedRows(rows);
+    assert.equal(kept.length, 5);
+    assert.deepEqual(kept.map(r => r.id), ['orca:1', 'orca:2', 'orca:3', 'orca:4', 'orca:5']);
+    assert.ok(kept.every(r => r.syncMatchType !== 'mcr_only'));
 });

@@ -11,7 +11,7 @@
 import { getAllSessionLogs } from './modules/firebase-db.js';
 import { populateBranchSelect } from './modules/config.js';
 import { fetchMcrLogsDataset } from './modules/orca-mcr-sync.js';
-import { syncOrcaAndMcrData } from './modules/orca-mcr-log-sync.js';
+import { syncOrcaAndMcrData, filterOrcaAndMcrUnifiedRows } from './modules/orca-mcr-log-sync.js';
 import {
     getSheetsSyncConfig,
     saveSheetsSyncConfig,
@@ -78,7 +78,7 @@ const excludedNoteEl = document.getElementById('excluded-note');
 const statTotalLive = document.getElementById('stat-total-live');
 const statMatched7Key = document.getElementById('stat-matched-7key');
 const statOrcaOnly = document.getElementById('stat-orca-only');
-const statMcrOnly = document.getElementById('stat-mcr-only');
+const statBranchSplit = document.getElementById('stat-branch-split');
 const syncStatusBanner = document.getElementById('sync-status-banner');
 
 const liveTbody = document.getElementById('live-tbody');
@@ -92,6 +92,7 @@ let mcrDataset = { logs: [], schedules: [], studioRegistry: [], sessionRecords: 
 let unifiedLiveRows = [];
 let filteredRows = [];
 let excludedNonLiveMcrCount = 0;
+let excludedMcrOnlyCount = 0;
 
 let currentPage = 1;
 const itemsPerPage = 50;
@@ -179,18 +180,15 @@ function renderSheetStatusBadge(syncKey) {
 
 function renderMatchBadge(matchType) {
     if (matchType === 'exact_7key') {
-        return `<span class="badge bg-success-subtle text-success border border-success">Cocok 7-Key</span>`;
+        return `<span class="badge bg-success-subtle text-success border border-success" title="Cocok 7-Key Exact (ORCA + MCR)">Tersinkron</span>`;
     }
     if (matchType === 'mirror_platform') {
-        return `<span class="badge bg-success-subtle text-success border border-success">Cocok (Mirror)</span>`;
+        return `<span class="badge bg-success-subtle text-success border border-success" title="Cocok Mirror Platform (ORCA + MCR)">Tersinkron</span>`;
     }
     if (matchType === 'flexible_6key') {
-        return `<span class="badge bg-info-subtle text-info border border-info">Toleransi Jam</span>`;
+        return `<span class="badge bg-success-subtle text-success border border-success" title="Cocok Toleransi Jam (ORCA + MCR)">Tersinkron</span>`;
     }
-    if (matchType === 'orca_only') {
-        return `<span class="badge bg-primary-subtle text-primary border border-primary">AI Monitor</span>`;
-    }
-    return `<span class="badge bg-warning-subtle text-warning border border-warning">MCR Live</span>`;
+    return `<span class="badge bg-info-subtle text-info border border-info" title="Sesi ORCA AI Monitoring tanpa log insiden di MCR">Tanpa Log MCR</span>`;
 }
 
 async function refreshConnectionTarget(url, showSuccessAlert = false, shouldRender = true) {
@@ -380,12 +378,14 @@ function recomputeUnifiedData() {
         mcrDataset.studioRegistry,
         { allowFlexibleTime, sessionRecords: mcrDataset.sessionRecords || [] }
     );
-    unifiedLiveRows = synced.unifiedLiveSessions;
+    unifiedLiveRows = filterOrcaAndMcrUnifiedRows(synced.unifiedLiveSessions);
     excludedNonLiveMcrCount = synced.stats.excludedNonLiveMcrCount || 0;
+    excludedMcrOnlyCount = synced.stats.mcrOnlySessionCount || 0;
     if (excludedNoteEl) {
-        excludedNoteEl.textContent = excludedNonLiveMcrCount > 0
-            ? `(${excludedNonLiveMcrCount} log sistem/idle MCR diabaikan)`
-            : '';
+        const notes = [];
+        if (excludedNonLiveMcrCount > 0) notes.push(`${excludedNonLiveMcrCount} log sistem/idle`);
+        if (excludedMcrOnlyCount > 0) notes.push(`${excludedMcrOnlyCount} log MCR tanpa sesi ORCA`);
+        excludedNoteEl.textContent = notes.length > 0 ? `(Disaring: ${notes.join(', ')})` : '';
     }
 }
 
@@ -462,12 +462,7 @@ function rowMatchesFilters(row) {
         mRange = row.date >= activeDateStart && row.date <= activeDateEnd;
     }
 
-    let mMatch = true;
-    if (ms === 'matched') {
-        mMatch = row.syncMatchType === 'exact_7key' || row.syncMatchType === 'mirror_platform' || row.syncMatchType === 'flexible_6key';
-    } else if (ms !== 'all') {
-        mMatch = row.syncMatchType === ms;
-    }
+    const mMatch = !ms || ms === 'all' || row.hasAiData !== false;
 
     return mBranch && mStudio && mBrand && mPlatform && mHost && mMonth && mRange && mMatch;
 }
@@ -489,13 +484,14 @@ function getTargetRows() {
 function updateSummaryStats() {
     const matchedCount = filteredRows.filter((r) => r.syncMatchType === 'exact_7key' || r.syncMatchType === 'mirror_platform' || r.syncMatchType === 'flexible_6key').length;
     const orcaOnlyCount = filteredRows.filter((r) => r.syncMatchType === 'orca_only').length;
-    const mcrOnlyCount = filteredRows.filter((r) => r.syncMatchType === 'mcr_only').length;
+    const jktCount = filteredRows.filter((r) => String(r.location || '').toLowerCase() === 'jakarta').length;
+    const bdgCount = filteredRows.filter((r) => String(r.location || '').toLowerCase() === 'bandung').length;
     const targetRows = getTargetRows();
 
     if (statTotalLive) statTotalLive.textContent = filteredRows.length;
     if (statMatched7Key) statMatched7Key.textContent = matchedCount;
     if (statOrcaOnly) statOrcaOnly.textContent = orcaOnlyCount;
-    if (statMcrOnly) statMcrOnly.textContent = mcrOnlyCount;
+    if (statBranchSplit) statBranchSplit.textContent = `JKT ${jktCount} • BDG ${bdgCount}`;
 
     const countEl = document.getElementById('ready-sync-count');
     if (countEl) countEl.textContent = targetRows.length;

@@ -147,15 +147,9 @@
                         </select>
                     </div>
                     <div class="col-md-2">
-                        <label for="filter-match-status" class="form-label small text-secondary">Status Sync 7-Key</label>
-                        <select id="filter-match-status" class="form-select form-select-sm">
-                            <option value="all">Semua Sesi Live</option>
-                            <option value="matched">Tersinkron (ORCA + MCR)</option>
-                            <option value="exact_7key">Cocok 7-Key Exact</option>
-                            <option value="mirror_platform">Cocok (Mirror Platform)</option>
-                            <option value="flexible_6key">Cocok Toleransi Jam</option>
-                            <option value="orca_only">AI Monitoring Saja</option>
-                            <option value="mcr_only">MCR Live Saja</option>
+                        <label for="filter-match-status" class="form-label small text-secondary">Status Sync</label>
+                        <select id="filter-match-status" class="form-select form-select-sm" title="Mencakup seluruh data ORCA AI Monitoring (Jakarta & Bandung) yang tersinkron dengan MCR maupun tanpa log MCR">
+                            <option value="all" selected>ORCA + MCR (Sync &amp; Tanpa Log)</option>
                         </select>
                     </div>
 
@@ -195,7 +189,7 @@
             <div class="col-6 col-md-3">
                 <div class="card border-secondary h-100">
                     <div class="card-body py-2 px-3">
-                        <div class="small text-secondary">Total Sesi Live Streaming</div>
+                        <div class="small text-secondary">Total Data ORCA + MCR</div>
                         <div class="fs-5 fw-bold text-white" id="stat-total-live">0</div>
                     </div>
                 </div>
@@ -203,7 +197,7 @@
             <div class="col-6 col-md-3">
                 <div class="card border-secondary h-100">
                     <div class="card-body py-2 px-3">
-                        <div class="small text-secondary">Tersinkron 7-Key (ORCA + MCR)</div>
+                        <div class="small text-secondary">Tersinkron (ORCA + MCR)</div>
                         <div class="fs-5 fw-bold text-success" id="stat-matched-7key">0</div>
                     </div>
                 </div>
@@ -211,7 +205,7 @@
             <div class="col-6 col-md-3">
                 <div class="card border-secondary h-100">
                     <div class="card-body py-2 px-3">
-                        <div class="small text-secondary">AI Monitoring Saja</div>
+                        <div class="small text-secondary">ORCA (Tanpa Log MCR)</div>
                         <div class="fs-5 fw-bold text-info" id="stat-orca-only">0</div>
                     </div>
                 </div>
@@ -219,8 +213,8 @@
             <div class="col-6 col-md-3">
                 <div class="card border-secondary h-100">
                     <div class="card-body py-2 px-3">
-                        <div class="small text-secondary">MCR Live Saja</div>
-                        <div class="fs-5 fw-bold text-warning" id="stat-mcr-only">0</div>
+                        <div class="small text-secondary">Sebaran Cabang (JKT / BDG)</div>
+                        <div class="fs-5 fw-bold text-warning" id="stat-branch-split">JKT 0 • BDG 0</div>
                     </div>
                 </div>
             </div>
@@ -306,7 +300,7 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" integrity="sha384-C6RzsynM9kWDrMNeT87bh95OGNyZPhcTNXj1NW7RuBCsyN/o0jlpcV8Qyq46cDfL" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
-    <script type="module" src="assets/js/sheets-sync.js?v=11"></script>
+    <script type="module" src="assets/js/sheets-sync.js?v=12"></script>
     <script>
         try { lucide.createIcons(); } catch (e) { console.warn(e); }
     </script>

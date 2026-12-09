@@ -823,3 +823,15 @@ export function syncOrcaAndMcrData(orcaRawLogs = [], mcrRawLogs = [], fidsSchedu
         },
     };
 }
+
+/**
+ * Consolidates unified sessions into the single operational Sheet Sync scope:
+ * ALL ORCA AI Monitoring sessions across Jakarta & Bandung — both synced with MCR
+ * (`exact_7key`, `mirror_platform`, `flexible_6key`) AND unsynced due to having no
+ * MCR incident log (`orca_only`) — while excluding orphan `mcr_only` logs without ORCA data.
+ */
+export function filterOrcaAndMcrUnifiedRows(unifiedSessions = []) {
+    return (Array.isArray(unifiedSessions) ? unifiedSessions : []).filter(
+        (row) => row && row.hasAiData !== false && row.syncMatchType !== 'mcr_only'
+    );
+}
