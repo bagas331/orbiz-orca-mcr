@@ -2,6 +2,21 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "",
   "outputDirectory": "public",
+  "functions": {
+    "api/daily-sheets-sync.mjs": {
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        { "type": "schedule/v1beta" }
+      ]
+    }
+  },
+  "schedules": {
+    "daily-sheets-sync": {
+      "schedule": "0 7 * * *",
+      "timezone": "Asia/Jakarta",
+      "function": "api/daily-sheets-sync"
+    }
+  },
   "redirects": [
     {
       "source": "/mcr",

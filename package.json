@@ -13,6 +13,9 @@
     "host-monitoring"
   ],
   "author": "Jaksa Setia Alam",
-  "license": "ISC"
+  "license": "ISC",
+  "dependencies": {
+    "@vercel/functions": "^3.12.2",
+    "@vercel/schedules": "^0.0.4"
+  }
 }
-
