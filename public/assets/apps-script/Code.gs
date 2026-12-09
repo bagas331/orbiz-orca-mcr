@@ -8,11 +8,12 @@
  *   (Brand, Location, Studio, Host, Tanggal, Jam, Platform)
  *
  * Anti-Duplikasi Berlapis:
- * 1. Upsert berdasarkan `Sync Key` (`orca:<id>` / `mcr:<7-key>`).
- * 2. Upgrade otomatis in-place bila baris `mcr:` kemudian dilengkapi
- *    hasil AI Monitoring `orca:` dengan 7-Key yang sama (0 duplikat).
- * 3. Fallback Content Fingerprint untuk mencegah double-save ORCA beda ID.
- * 4. Deduplikasi dalam batch & pembersihan otomatis baris duplikat lama.
+ * 1. Upsert berdasarkan Content Fingerprint (7-Key + metrik AI ORCA) & 7-Key.
+ * 2. Upgrade otomatis in-place bila baris MCR-only kemudian dilengkapi
+ *    hasil AI Monitoring ORCA dengan 7-Key yang sama (0 duplikat).
+ * 3. Deduplikasi dalam batch & pembersihan otomatis baris duplikat lama.
+ * 4. Migrasi otomatis: menghapus kolom lama `Status Sync (7-Key)` & `Sync Key`
+ *    jika masih ada pada tab `LIVE_STREAMING_SYNC` sebelumnya.
  *
  * Cara Pasang:
  * 1. Buka Google Spreadsheet tujuan -> Extensions -> Apps Script.
@@ -37,7 +38,6 @@ var LIVE_HEADERS = [
   'Brand',
   'Platform',
   'Host',
-  'Status Sync (7-Key)',
   'Live ID (MCR)',
   'Total Duration (s)',
   'Face Detected (s)',
@@ -62,8 +62,9 @@ var LIVE_HEADERS = [
   'MCR Acknowledge (Count)',
   'MCR Activities Summary',
   'Synced At',
-  'Sync Key',
 ];
+
+var REMOVED_LEGACY_HEADERS = ['Sync Key', 'Status Sync (7-Key)'];
 
 function getTargetSpreadsheet() {
   try {
@@ -145,8 +146,11 @@ function doPost(e) {
     if (action === 'deduplicate_sheets') {
       var sheet = ss.getSheetByName(SHEET_LIVE_STREAMING);
       var removed = 0;
-      if (sheet && sheet.getLastRow() > 1) {
-        removed = scanAndCleanLiveSheet(sheet).duplicatesRemoved;
+      if (sheet && sheet.getLastRow() > 0) {
+        migrateLegacyColumns(sheet);
+        if (sheet.getLastRow() > 1) {
+          removed = scanAndCleanLiveSheet(sheet).duplicatesRemoved;
+        }
       }
       if (typeof SpreadsheetApp.flush === 'function') SpreadsheetApp.flush();
       return createJsonResponse({
@@ -195,11 +199,32 @@ function doPost(e) {
   }
 }
 
+function migrateLegacyColumns(sheet) {
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow < 1 || lastCol < 1 || typeof sheet.deleteColumn !== 'function') return;
+
+  var headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var colsToDelete = [];
+  for (var c = 0; c < headerRow.length; c++) {
+    var name = String(headerRow[c] || '').trim();
+    if (REMOVED_LEGACY_HEADERS.indexOf(name) !== -1) {
+      colsToDelete.push(c + 1);
+    }
+  }
+  // Delete right-to-left so lower column indices stay intact
+  for (var i = colsToDelete.length - 1; i >= 0; i--) {
+    sheet.deleteColumn(colsToDelete[i]);
+  }
+}
+
 function getOrInitLiveSheet(ss) {
   var sheet = ss.getSheetByName(SHEET_LIVE_STREAMING);
   if (!sheet) {
     sheet = ss.insertSheet(SHEET_LIVE_STREAMING);
   }
+
+  migrateLegacyColumns(sheet);
 
   var lastCol = sheet.getLastColumn();
   var lastRow = sheet.getLastRow();
@@ -208,6 +233,7 @@ function getOrInitLiveSheet(ss) {
   if (!needsHeader && lastRow >= 1) {
     var existingHeader = sheet.getRange(1, 1, 1, LIVE_HEADERS.length).getValues()[0];
     if (String(existingHeader[0] || '').trim() !== LIVE_HEADERS[0] ||
+        String(existingHeader[8] || '').trim() !== LIVE_HEADERS[8] ||
         String(existingHeader[LIVE_HEADERS.length - 1] || '').trim() !== LIVE_HEADERS[LIVE_HEADERS.length - 1]) {
       needsHeader = true;
     }
@@ -298,14 +324,14 @@ function buildAiFingerprintFromItem(item) {
 }
 
 function buildAiFingerprintFromRow(row) {
-  if (row[10] === '' || row[10] === null || row[10] === undefined || row[10] === '-') return '';
+  if (row[9] === '' || row[9] === null || row[9] === undefined || row[9] === '-') return '';
   var sevenKey = buildRowSevenKey(row);
   if (!sevenKey) return '';
   return [
     sevenKey,
-    String(Math.round(Number(row[10] || 0))),
-    String(Math.round(Number(row[13] || 0))),
-    String(Math.round(Number(row[21] || 0))),
+    String(Math.round(Number(row[9] || 0))),
+    String(Math.round(Number(row[12] || 0))),
+    String(Math.round(Number(row[20] || 0))),
   ].join('|');
 }
 
@@ -314,7 +340,7 @@ function numOrBlank(val, hasAi) {
   return Number(val || 0);
 }
 
-function mapLiveItemToRow(item, nowIso, syncKey) {
+function mapLiveItemToRow(item, nowIso) {
   var hasAi = item.hasAiData !== false && item.totalDurationSec !== null && item.totalDurationSec !== undefined;
   return [
     sanitizeCellText(item.date),
@@ -325,7 +351,6 @@ function mapLiveItemToRow(item, nowIso, syncKey) {
     sanitizeCellText(item.brand),
     sanitizeCellText(item.platform),
     sanitizeCellText(item.host),
-    sanitizeCellText(item.syncMatchType || (hasAi ? 'orca_only' : 'mcr_only')),
     sanitizeCellText(item.mcrLiveIds),
     numOrBlank(item.totalDurationSec, hasAi),
     numOrBlank(item.faceDetectedSec, hasAi),
@@ -350,13 +375,12 @@ function mapLiveItemToRow(item, nowIso, syncKey) {
     Number(item.mcrAcknowledgeCount || 0),
     sanitizeCellText(item.mcrActivitiesSummary),
     nowIso,
-    sanitizeCellText(syncKey),
   ];
 }
 
 function applyPlainTextFormat(sheet, startRow, numRows) {
   if (numRows <= 0) return;
-  var textCols = [1, 2, 10, LIVE_HEADERS.length];
+  var textCols = [1, 2, 9];
   for (var i = 0; i < textCols.length; i++) {
     var range = sheet.getRange(startRow, textCols[i], numRows, 1);
     if (typeof range.setNumberFormat === 'function') {
@@ -366,8 +390,6 @@ function applyPlainTextFormat(sheet, startRow, numRows) {
 }
 
 function scanAndCleanLiveSheet(sheet) {
-  var idColIdx = LIVE_HEADERS.length - 1;
-  var rowBySyncKey = Object.create(null);
   var rowByAiFp = Object.create(null);
   var mcrRowBySevenKey = Object.create(null);
   var orcaRowBySevenKey = Object.create(null);
@@ -376,7 +398,6 @@ function scanAndCleanLiveSheet(sheet) {
   var lastRow = sheet.getLastRow();
   if (lastRow <= 1) {
     return {
-      rowBySyncKey: rowBySyncKey,
       rowByAiFp: rowByAiFp,
       mcrRowBySevenKey: mcrRowBySevenKey,
       orcaRowBySevenKey: orcaRowBySevenKey,
@@ -388,13 +409,11 @@ function scanAndCleanLiveSheet(sheet) {
   for (var i = 0; i < allRows.length; i++) {
     var rowNum = i + 2;
     var row = allRows[i];
-    var syncKey = normalizeIdKey(row[idColIdx]);
     var sevenKey = buildRowSevenKey(row);
     var aiFp = buildAiFingerprintFromRow(row);
-    var isMcrOnlyRow = syncKey.indexOf('mcr:') === 0;
+    var isMcrOnlyRow = !aiFp;
 
-    var isDup = (syncKey && Object.prototype.hasOwnProperty.call(rowBySyncKey, syncKey)) ||
-      (aiFp && Object.prototype.hasOwnProperty.call(rowByAiFp, aiFp)) ||
+    var isDup = (aiFp && Object.prototype.hasOwnProperty.call(rowByAiFp, aiFp)) ||
       (isMcrOnlyRow && sevenKey && (
         Object.prototype.hasOwnProperty.call(mcrRowBySevenKey, sevenKey) ||
         Object.prototype.hasOwnProperty.call(orcaRowBySevenKey, sevenKey)
@@ -403,7 +422,6 @@ function scanAndCleanLiveSheet(sheet) {
     if (isDup) {
       duplicateRows.push(rowNum);
     } else {
-      if (syncKey) rowBySyncKey[syncKey] = rowNum;
       if (aiFp) rowByAiFp[aiFp] = rowNum;
       if (sevenKey) {
         if (isMcrOnlyRow) mcrRowBySevenKey[sevenKey] = rowNum;
@@ -417,7 +435,6 @@ function scanAndCleanLiveSheet(sheet) {
       sheet.deleteRow(duplicateRows[d]);
     }
     // Re-index cleanly after deletion
-    rowBySyncKey = Object.create(null);
     rowByAiFp = Object.create(null);
     mcrRowBySevenKey = Object.create(null);
     orcaRowBySevenKey = Object.create(null);
@@ -427,13 +444,11 @@ function scanAndCleanLiveSheet(sheet) {
       for (var c = 0; c < cleanRows.length; c++) {
         var rNum = c + 2;
         var r = cleanRows[c];
-        var cKey = normalizeIdKey(r[idColIdx]);
         var cSeven = buildRowSevenKey(r);
         var cFp = buildAiFingerprintFromRow(r);
-        if (cKey) rowBySyncKey[cKey] = rNum;
         if (cFp) rowByAiFp[cFp] = rNum;
         if (cSeven) {
-          if (cKey.indexOf('mcr:') === 0) mcrRowBySevenKey[cSeven] = rNum;
+          if (!cFp) mcrRowBySevenKey[cSeven] = rNum;
           else orcaRowBySevenKey[cSeven] = rNum;
         }
       }
@@ -441,7 +456,6 @@ function scanAndCleanLiveSheet(sheet) {
   }
 
   return {
-    rowBySyncKey: rowBySyncKey,
     rowByAiFp: rowByAiFp,
     mcrRowBySevenKey: mcrRowBySevenKey,
     orcaRowBySevenKey: orcaRowBySevenKey,
@@ -461,7 +475,6 @@ function upsertLiveStreamingRows(ss, items) {
   var nowIso = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss');
 
   var scan = scanAndCleanLiveSheet(sheet);
-  var rowBySyncKey = scan.rowBySyncKey;
   var rowByAiFp = scan.rowByAiFp;
   var mcrRowBySevenKey = scan.mcrRowBySevenKey;
   var orcaRowBySevenKey = scan.orcaRowBySevenKey;
@@ -482,12 +495,12 @@ function upsertLiveStreamingRows(ss, items) {
     var item = items[j];
     if (!item) continue;
     var syncKey = normalizeIdKey(item.syncKey || item.id);
-    if (!syncKey) continue;
-
-    var isMcrOnly = syncKey.indexOf('mcr:') === 0 || item.hasAiData === false;
     var sevenKey = buildItemSevenKey(item);
     var aiFp = buildAiFingerprintFromItem(item);
-    var rowValues = mapLiveItemToRow(item, nowIso, syncKey);
+    if (!syncKey && !sevenKey && !aiFp) continue;
+
+    var isMcrOnly = (syncKey && syncKey.indexOf('mcr:') === 0) || item.hasAiData === false || !aiFp;
+    var rowValues = mapLiveItemToRow(item, nowIso);
 
     // If an MCR-only row arrives for a 7-key session that ALREADY has an ORCA row, do not create a duplicate!
     if (isMcrOnly && sevenKey && (
@@ -495,11 +508,12 @@ function upsertLiveStreamingRows(ss, items) {
       Object.prototype.hasOwnProperty.call(pendingOrcaIdxBySeven, sevenKey)
     )) {
       skipped++;
-      results.push({ id: syncKey, success: true, status: 'skipped_existing_orca' });
+      results.push({ id: syncKey || sevenKey, success: true, status: 'skipped_existing_orca' });
       continue;
     }
 
-    var targetRow = rowBySyncKey[syncKey] || (aiFp ? rowByAiFp[aiFp] : 0) || 0;
+    var targetRow = (aiFp ? rowByAiFp[aiFp] : 0) ||
+      (isMcrOnly && sevenKey ? mcrRowBySevenKey[sevenKey] : 0) || 0;
     var isUpgrade = false;
 
     // Upgrade existing MCR-only row in-place when ORCA AI Monitoring data arrives for the same 7-key!
@@ -512,7 +526,6 @@ function upsertLiveStreamingRows(ss, items) {
     if (targetRow) {
       applyPlainTextFormat(sheet, targetRow, 1);
       sheet.getRange(targetRow, 1, 1, LIVE_HEADERS.length).setValues([rowValues]);
-      rowBySyncKey[syncKey] = targetRow;
       if (aiFp) rowByAiFp[aiFp] = targetRow;
       if (sevenKey) {
         if (isMcrOnly) mcrRowBySevenKey[sevenKey] = targetRow;
@@ -520,12 +533,12 @@ function upsertLiveStreamingRows(ss, items) {
       }
       if (isUpgrade) upgraded++;
       else updated++;
-      results.push({ id: syncKey, success: true, status: isUpgrade ? 'upgraded' : 'updated', row: targetRow });
+      results.push({ id: syncKey || sevenKey, success: true, status: isUpgrade ? 'upgraded' : 'updated', row: targetRow });
       continue;
     }
 
     // Same-batch deduplication & MCR->ORCA in-batch upgrade
-    if (Object.prototype.hasOwnProperty.call(pendingIdxByKey, syncKey)) {
+    if (syncKey && Object.prototype.hasOwnProperty.call(pendingIdxByKey, syncKey)) {
       toAppend[pendingIdxByKey[syncKey]].rowValues = rowValues;
       continue;
     }
@@ -536,8 +549,8 @@ function upsertLiveStreamingRows(ss, items) {
     if (!isMcrOnly && sevenKey && Object.prototype.hasOwnProperty.call(pendingMcrIdxBySeven, sevenKey)) {
       var upIdx = pendingMcrIdxBySeven[sevenKey];
       delete pendingMcrIdxBySeven[sevenKey];
-      toAppend[upIdx] = { id: syncKey, rowValues: rowValues };
-      pendingIdxByKey[syncKey] = upIdx;
+      toAppend[upIdx] = { id: syncKey || sevenKey, rowValues: rowValues };
+      if (syncKey) pendingIdxByKey[syncKey] = upIdx;
       if (aiFp) pendingIdxByAiFp[aiFp] = upIdx;
       pendingOrcaIdxBySeven[sevenKey] = upIdx;
       continue;
@@ -548,13 +561,13 @@ function upsertLiveStreamingRows(ss, items) {
     }
 
     var nextIdx = toAppend.length;
-    pendingIdxByKey[syncKey] = nextIdx;
+    if (syncKey) pendingIdxByKey[syncKey] = nextIdx;
     if (aiFp) pendingIdxByAiFp[aiFp] = nextIdx;
     if (sevenKey) {
       if (isMcrOnly) pendingMcrIdxBySeven[sevenKey] = nextIdx;
       else pendingOrcaIdxBySeven[sevenKey] = nextIdx;
     }
-    toAppend.push({ id: syncKey, rowValues: rowValues });
+    toAppend.push({ id: syncKey || sevenKey, rowValues: rowValues });
   }
 
   if (toAppend.length > 0) {

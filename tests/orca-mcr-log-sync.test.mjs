@@ -241,6 +241,13 @@ test('Code.gs (orca-mcr-v2) writes 1 sheet LIVE_STREAMING_SYNC with zero duplica
             deleteRow(rowNum) {
                 data.splice(rowNum - 1, 1);
             },
+            deleteColumn(colNum) {
+                for (let r = 0; r < data.length; r++) {
+                    if (Array.isArray(data[r]) && data[r].length >= colNum) {
+                        data[r].splice(colNum - 1, 1);
+                    }
+                }
+            },
             getRange(row, col, numRows, numCols) {
                 return {
                     getValues() {
@@ -318,6 +325,12 @@ test('Code.gs (orca-mcr-v2) writes 1 sheet LIVE_STREAMING_SYNC with zero duplica
     assert.equal(res1.inserted, 3);
     assert.equal(sheets.size, 1); // ONLY 1 sheet created!
     assert.equal(sheets.get('LIVE_STREAMING_SYNC')._data.length, 4); // 1 header + 3 rows
+    const headerRow = sheets.get('LIVE_STREAMING_SYNC')._data[0];
+    assert.equal(headerRow.length, 32);
+    assert.ok(!headerRow.includes('Status Sync (7-Key)'));
+    assert.ok(!headerRow.includes('Sync Key'));
+    assert.equal(headerRow[8], 'Live ID (MCR)');
+    assert.equal(headerRow[31], 'Synced At');
 
     // 3. Re-sync identical dataset -> 0 inserts, 3 updates, 0 duplicates
     const res2 = JSON.parse(ctx.doPost({
@@ -382,7 +395,28 @@ test('Code.gs (orca-mcr-v2) writes 1 sheet LIVE_STREAMING_SYNC with zero duplica
     const lastRow = liveData.at(-1);
     assert.equal(lastRow[5], "'=HYPERLINK(\"http://evil\")");
     assert.equal(lastRow[7], "'+1+1");
-    assert.equal(lastRow[31], "'@SUM(A1)");
+    assert.equal(lastRow[30], "'@SUM(A1)");
+
+    // 6. Auto-migration of legacy 34-column sheet removes Status Sync (7-Key) & Sync Key cleanly
+    const legacySheet = sheets.get('LIVE_STREAMING_SYNC');
+    const legacyHeader = [...legacySheet._data[0]];
+    legacyHeader.splice(8, 0, 'Status Sync (7-Key)');
+    legacyHeader.push('Sync Key');
+    const legacyDataRow = [...legacySheet._data[1]];
+    legacyDataRow.splice(8, 0, 'exact_7key');
+    legacyDataRow.push('orca:legacy_1');
+    legacySheet._data.splice(0, legacySheet._data.length, legacyHeader, legacyDataRow);
+    assert.equal(legacySheet._data[0].length, 34);
+
+    const migrateRes = JSON.parse(ctx.doPost({
+        postData: { contents: JSON.stringify({ action: 'deduplicate_sheets' }) },
+    }));
+    assert.equal(migrateRes.success, true);
+    assert.equal(legacySheet._data[0].length, 32);
+    assert.ok(!legacySheet._data[0].includes('Status Sync (7-Key)'));
+    assert.ok(!legacySheet._data[0].includes('Sync Key'));
+    assert.equal(legacySheet._data[1].length, 32);
+    assert.equal(legacySheet._data[1][5], liveData[1][5]); // Brand preserved aligned
 });
 
 test('Bandung log formats parse accurately and isolate context from Jakarta Studio N', () => {

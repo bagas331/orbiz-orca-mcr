@@ -306,7 +306,7 @@ btnTestWebhook?.addEventListener('click', async () => {
 let cachedCodeGsText = '';
 async function loadCodeGsText() {
     if (cachedCodeGsText) return cachedCodeGsText;
-    const res = await fetch('assets/apps-script/Code.gs?v=8');
+    const res = await fetch('assets/apps-script/Code.gs?v=9');
     if (!res.ok) throw new Error('Gagal memuat template Code.gs');
     cachedCodeGsText = await res.text();
     return cachedCodeGsText;
